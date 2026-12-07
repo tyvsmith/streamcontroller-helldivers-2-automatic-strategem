@@ -23,7 +23,7 @@ from ..shared.bounded_json import read_bounded_json
 from .verify import check_runtime
 
 
-FEATURE_SETTING = "automatic_stratagems_enabled"
+from ..host import FEATURE_SETTING, FeatureConfig, feature_enabled
 
 STATE_DISABLED = "disabled"
 STATE_READY = "ready"
@@ -46,11 +46,6 @@ def install_runtime(root: Path) -> Path:
     """Install the locked Flatpak payload, importing its heavy build code lazily."""
     from . import build
     return build.install_runtime(root)
-
-
-def feature_enabled(settings: Mapping) -> bool:
-    """Report whether the optional feature is switched on."""
-    return settings.get(FEATURE_SETTING, False) is True
 
 
 def scanner_venv(root: Path) -> Path:
@@ -318,6 +313,7 @@ def ensure_scanner_runtime(
     root: Path,
     settings: Mapping,
     *,
+    config: FeatureConfig,
     flatpak: bool | None = None,
     environ: Mapping[str, str] | None = None,
     check: Callable[[], object] | None = None,
@@ -328,7 +324,7 @@ def ensure_scanner_runtime(
     if flatpak is None:
         flatpak = _is_flatpak(os.environ if environ is None else environ)
     profile = "flatpak" if flatpak else "native"
-    if not feature_enabled(settings):
+    if not feature_enabled(config, settings):
         return _record(root, _status(STATE_DISABLED, profile))
     if check is None:
         def check():

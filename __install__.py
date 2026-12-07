@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the optional scanner runtime when StreamController installs this plugin.
-
-StreamController runs this hook with its own interpreter after every store
-install and update, before the plugin is loaded. It prepares nothing while
-automatic stratagems are switched off, and it always exits successfully so a
-failed preparation cannot fail the plugin installation.
-"""
+"""Prepare the scanner on Store installation according to the distribution policy."""
 
 import os
 from pathlib import Path
@@ -17,8 +11,12 @@ ROOT = Path(os.path.abspath(__file__)).parent
 sys.path.insert(0, str(ROOT))
 
 
-def main() -> int:
+MODE = "companion"
+
+
+def main(mode=MODE) -> int:
     try:
+        from automatic_stratagems.host import FeatureConfig
         from automatic_stratagems.provision.runtime_install import (
             PluginSettingsError, ensure_scanner_runtime,
             installed_plugin_settings, record_settings_error,
@@ -28,7 +26,8 @@ def main() -> int:
         except PluginSettingsError as error:
             status = record_settings_error(ROOT, error)
         else:
-            status = ensure_scanner_runtime(ROOT, settings)
+            config = FeatureConfig.for_plugin(ROOT.name, ROOT, ROOT.parent.parent, mode)
+            status = ensure_scanner_runtime(ROOT, settings, config=config)
     except Exception as error:  # noqa: BLE001 - never fail the installation
         print(f"automatic stratagems: setup skipped: {error}", file=sys.stderr)
         return 0

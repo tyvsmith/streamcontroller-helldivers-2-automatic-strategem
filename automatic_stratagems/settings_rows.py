@@ -25,6 +25,12 @@ def build_settings_rows(integration):
     Only the feature switch stays outside the collapsed section, whose
     subtitle carries the scanner setup status so failures show while closed.
     """
+    if integration.host.config.mode == 'companion':
+        disclosure = Adw.ActionRow(title="Automatic stratagems",
+            subtitle="Captures images of the game screen through Gamescope or your screenshot "
+                     "hotkey to recognize equipped stratagems.")
+        return [disclosure, build_setup_row(integration), build_workers_row(integration),
+                *build_screenshot_rows(integration)]
     enable = build_enable_row(integration)
     section = Adw.ExpanderRow(title=SECTION_TITLE)
     integration.settings_section = section
@@ -103,6 +109,8 @@ def refresh_setup_row(integration):
         needs_action = False
     else:
         record = read_status(integration.plugin.PATH)
+        if integration.setup_failure and (not record or record.get('state') != 'error'):
+            record = {'state': 'error', 'error': integration.setup_failure}
         text = _status_text(record)
         summary = _summary_text(record, text)
         needs_action = (integration.coordinator.enabled and

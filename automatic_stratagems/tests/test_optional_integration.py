@@ -1,7 +1,9 @@
+from dataclasses import replace
 import gc
 import importlib
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -69,22 +71,15 @@ class OptionalIntegrationTests(unittest.TestCase):
         support_module.ActionInputSupport = SimpleNamespace(SUPPORTED='supported')
         identifier_module = ModuleType('src.backend.DeckManagement.InputIdentifier')
         identifier_module.Input = SimpleNamespace(Key='key')
-        upstream = SimpleNamespace(PATH=str(ROOT), lm=Mock(), get_show_labels=lambda: True,
-                                   plugin_version='2.4.0')
-        core = ModuleType(plugin_module('core'))
-        core.CompatibilityError = type('CompatibilityError', (ValueError,), {})
-        core.UPSTREAM_ID = 'net_jslay_helldivers_2'
-        core.resolve_upstream = Mock(return_value=(upstream, {'Railgun': {'sequence': ['UP']}}))
-        runtime = ModuleType(plugin_module('upstream_runtime'))
-        class Runtime:
-            def __init__(self, **kwargs):
-                self.upstream = None
-                self.input_lock = Mock()
-            def bind(self, plugin):
-                self.upstream = plugin
-            def close(self):
-                pass
-        runtime.UpstreamRuntime = Runtime
+        from . import package_loader
+        contract = importlib.import_module(package_loader.plugin_module('automatic_stratagems.host'))
+        host_module = ModuleType(plugin_module('plugin_adapters.companion'))
+        class Host:
+            def __init__(self, config, manager, disabled):
+                self.config = config
+            def refresh_resources(self):
+                return contract.ResourceView(1, ROOT, {'Railgun': ('UP',)}, {}, True)
+        host_module.CompanionHost = Host
         input_module.KeyAction = type('KeyAction', (), {
             'show_error': lambda self, duration=-1: None})
         gi = ModuleType('gi')
@@ -148,8 +143,7 @@ class OptionalIntegrationTests(unittest.TestCase):
             holder_module.__name__: holder_module,
             support_module.__name__: support_module,
             identifier_module.__name__: identifier_module,
-            core.__name__: core,
-            runtime.__name__: runtime,
+            host_module.__name__: host_module,
             base_module.__name__: base_module,
             input_module.__name__: input_module,
             'gi': gi,
@@ -236,6 +230,7 @@ class OptionalIntegrationTests(unittest.TestCase):
         integration.chooser = object()
         integration._save_setting = Mock()
         integration.enable_row = Mock()
+        integration.prepare_runtime = Mock()
         row = Mock()
         integration.update_visibility = Mock(
             side_effect=RuntimeError('chooser changed'))
@@ -499,12 +494,12 @@ class OptionalIntegrationTests(unittest.TestCase):
         self.assertEqual(saved.get('scan_workers'), 8)
         row.add_suffix.assert_called_once_with(spin)
 
-    def test_companion_uses_upstream_catalog_and_execution_lock(self):
+    def test_companion_uses_upstream_catalog_and_delegates_to_coordinator(self):
         _, plugin = self.import_without_automatic_actions()
-        self.assertEqual(plugin.stratagems, {'Railgun': ['UP']})
-        self.assertIs(plugin.input_lock, plugin.upstream_runtime.input_lock)
-        self.assertTrue(plugin.upstream_ready)
-        self.assertEqual(plugin.upstream_path, str(ROOT))
+        self.assertEqual(plugin.scan_coordinator.resources.stratagems, {'Railgun': ('UP',)})
+        self.assertIs(plugin.scan_coordinator.host, plugin.host)
+        self.assertTrue(plugin.dependency.upstream_ready)
+        self.assertEqual(plugin.scan_coordinator.resources.root, ROOT)
         self.assertNotIn('net_ty_helldivers_2_companion::Railgun', plugin.action_holders)
 
     def test_legacy_saved_hud_action_uses_live_page_class(self):
@@ -521,14 +516,19 @@ class OptionalIntegrationTests(unittest.TestCase):
             temporary_pages = None
             closed = False
 
-            def __init__(self, plugin, state_dir=None):
+            def __init__(self, plugin, state_dir=None, *, host):
                 self.plugin = plugin
+                self.host = host
+
+            def replace_resources(self, view, error):
+                self.resources = view
+                self.resource_error = error
 
             @property
             def enabled(self):
                 return (self.compatibility_error is None
-                        and self.plugin.get_settings().get(
-                            'automatic_stratagems_enabled', False) is True)
+                        and (self.host.config.mode == 'companion' or self.plugin.get_settings().get(
+                            'automatic_stratagems_enabled', False) is True))
 
             def enable_temporary_pages(self, page_manager):
                 pass
@@ -562,11 +562,11 @@ class OptionalIntegrationTests(unittest.TestCase):
         self.assertIs(opener.action_base, classes[3])
         self.assertIs(scanner.action_base, classes[0])
 
-    def test_available_integration_defaults_off(self):
+    def test_companion_integration_defaults_on(self):
         _, plugin = self.import_without_automatic_actions(
             coordinator_factory=self.coordinator_type())
 
-        self.assertFalse(plugin.scan_coordinator.enabled)
+        self.assertTrue(plugin.scan_coordinator.enabled)
 
     def test_missing_optional_import_preserves_saved_action_holders(self):
         module, plugin = self.import_without_automatic_actions(
@@ -594,7 +594,7 @@ class OptionalIntegrationTests(unittest.TestCase):
             if action_id.startswith('net_ty_helldivers_2_companion::'):
                 plugin.action_holders.pop(action_id)
 
-        integration_type(plugin, 'scan unavailable').install()
+        integration_type(plugin, plugin.host, 'scan unavailable').install()
 
         self.assertEqual(set(plugin.action_holders), {
             'net_ty_helldivers_2_companion::ScanStratagems',
@@ -647,6 +647,9 @@ class OptionalIntegrationTests(unittest.TestCase):
 
     def prepared_integration(self):
         _, plugin = self.import_without_automatic_actions()
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        plugin.PATH = directory.name
         values = {}
         plugin.get_settings = lambda: dict(values)
         plugin.set_settings = lambda updated: (values.clear(),
@@ -668,7 +671,7 @@ class OptionalIntegrationTests(unittest.TestCase):
             integration._automatic_changed(row, None)
 
         ensure.assert_called_once_with(
-            plugin.PATH, {'automatic_stratagems_enabled': True})
+            plugin.PATH, {'automatic_stratagems_enabled': True}, config=integration.host.config)
 
     def test_disabling_the_feature_does_not_prepare_the_scanner_runtime(self):
         _, integration, feature = self.prepared_integration()
@@ -721,7 +724,17 @@ class OptionalIntegrationTests(unittest.TestCase):
              patch.dict(feature, {'Thread': self.inline_thread()}):
             handler(button)
 
-        ensure.assert_called_once_with(plugin.PATH, {})
+        ensure.assert_called_once_with(plugin.PATH, {}, config=integration.host.config)
+
+    def test_unrecorded_setup_failure_stays_visible_and_retryable(self):
+        integration, row, button, feature = self.built_setup_row(None)
+        with patch.dict(feature, {'Thread': self.inline_thread()}), patch.object(
+                feature['runtime_preparation'], 'ensure_scanner_runtime',
+                side_effect=OSError('scanner directory unavailable')):
+            integration.prepare_runtime()
+        feature['GLib'].idle_add.call_args.args[0]()
+        self.assertIn('scanner directory unavailable', row.set_subtitle.call_args.args[0])
+        button.set_visible.assert_called_with(True)
 
     def test_a_second_preparation_is_ignored_while_one_is_running(self):
         _, integration, feature = self.prepared_integration()
@@ -865,6 +878,7 @@ class OptionalIntegrationTests(unittest.TestCase):
         integration.coordinator.enabled = enabled
         integration.coordinator.compatibility_error = None
         settings_rows = feature['settings_rows']
+        integration.host.config = replace(integration.host.config, mode='embedded')
         section = Mock()
 
         def titled(**kwargs):
@@ -981,6 +995,7 @@ class OptionalIntegrationTests(unittest.TestCase):
             missing_optional='capture_source')
 
         integration = plugin._automatic_integration
+        integration.host.config = replace(integration.host.config, mode='embedded')
         adw = type(integration).settings_rows.__globals__['Adw']
 
         def titled(**kwargs):

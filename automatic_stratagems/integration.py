@@ -1,5 +1,6 @@
 """Optional StreamController registration, settings, and lifecycle boundary."""
 
+from functools import partial
 import os
 from threading import Thread
 from weakref import ref
@@ -11,6 +12,7 @@ from src.backend.PluginManager.ActionInputSupport import ActionInputSupport
 from src.backend.DeckManagement.InputIdentifier import Input
 from src.backend.PluginManager.InputBases import KeyAction
 
+from .host import FeatureUnavailable
 from . import runtime_preparation
 from . import settings_rows
 
@@ -26,7 +28,7 @@ ACTION_SPECS = {
     'slot': ("AutomaticStratagem", "Automatic Stratagem",
              "automatic_stratagems/assets/icons/auto-any.png"),
     'back': ("TemporaryScanBack", "Temporary Scan Back",
-             "assets/icons/_stepbakcward.png"),
+             "automatic_stratagems/assets/icons/_stepbakcward.png"),
     'page': ("AutoStratagems", "Automatic Stratagem Page",
              "automatic_stratagems/assets/icons/scan-new-page.png"),
 }
@@ -72,15 +74,15 @@ class UnavailableScanCoordinator:
         return True
 
 
-def _register_actions(plugin, registrations):
+def _register_actions(plugin, config, registrations):
     for action, (suffix, name, icon) in registrations:
         plugin.add_action_holder(ActionHolder(
             plugin_base=plugin,
             action_base=action,
-            action_id=f"net_ty_helldivers_2_companion::{suffix}",
+            action_id=f"{config.owner_id}::{suffix}",
             action_name=name,
             icon=Gtk.Image.new_from_file(os.path.join(
-                plugin.upstream_path if icon.startswith("assets/") else plugin.PATH, icon)),
+                config.plugin_root, icon)),
             action_support={Input.Key: ActionInputSupport.SUPPORTED},
         ))
 
@@ -88,7 +90,7 @@ def _register_actions(plugin, registrations):
 class AutomaticIntegration:
     """Own the optional feature's root-plugin integration."""
 
-    def __init__(self, plugin):
+    def __init__(self, plugin, host):
         from src.Signals import Signals
         import globals as gl
         from .scan_actions import (
@@ -104,10 +106,9 @@ class AutomaticIntegration:
         )
 
         self.plugin = plugin
+        self.host = host
         self.coordinator = ScanCoordinator(
-            plugin,
-            state_dir=os.path.join(
-                gl.DATA_PATH, plugin.get_plugin_id(), "scan-state"),
+            plugin, host=host, state_dir=host.config.state_root,
         )
         self.action_registrations = (
             (AutomaticStratagemScanner, ACTION_SPECS['scanner']),
@@ -121,7 +122,7 @@ class AutomaticIntegration:
         self.screenshot_config = screenshot_config
         self.screenshot_hotkey = DEFAULT_SCREENSHOT_HOTKEY
         self.screenshot_triggers = SCREENSHOT_TRIGGERS
-        self.update_visibility = update_visibility
+        self.update_visibility = partial(update_visibility, owner_id=host.config.owner_id)
         self.chooser_error = ChooserCompatibilityError
         self.rows_pending = ChooserRowsPending
         self.globals = gl
@@ -136,6 +137,7 @@ class AutomaticIntegration:
         self.setup_row = None
         self.setup_button = None
         self.preparing = False
+        self.setup_failure = None
 
     def install(self):
         self.plugin.scan_coordinator = self.coordinator
@@ -160,7 +162,7 @@ class AutomaticIntegration:
         except Exception as error:
             self.coordinator.disable_compatibility(
                 f"Automatic scanning lifecycle integration is unsupported: {error}")
-        _register_actions(self.plugin, self.action_registrations)
+        _register_actions(self.plugin, self.host.config, self.action_registrations)
         try:
             self.coordinator.enable_temporary_pages(self.globals.page_manager)
         except Exception as error:
@@ -234,6 +236,20 @@ class AutomaticIntegration:
             self.enable_row.set_subtitle(self.coordinator.compatibility_error)
             self.enable_row.set_sensitive(False)
 
+    def resources_changed(self):
+        """Refresh on the GTK thread after registry changes or dependency recovery."""
+        if self.closed:
+            return
+        try:
+            view = self.host.refresh_resources()
+        except FeatureUnavailable as error:
+            self.coordinator.replace_resources(None, str(error))
+        else:
+            self.coordinator.replace_resources(view, None)
+        notify = getattr(self.plugin, 'automatic_resources_changed', None)
+        if notify is not None:
+            notify()
+
     def settings_rows(self):
         return settings_rows.build_settings_rows(self)
 
@@ -258,19 +274,24 @@ class AutomaticIntegration:
         if self.closed or self.preparing:
             return
         self.preparing = True
+        self.setup_failure = None
         self.refresh_setup_row()
         try:
             Thread(target=self._prepare_runtime, name="hd2-scanner-setup",
                    daemon=True).start()
         except Exception as error:
             self.preparing = False
+            self.setup_failure = str(error)
             self.refresh_setup_row()
             log.error(f"Unable to start the scanner runtime setup: {error}")
 
     def _prepare_runtime(self):
         try:
-            runtime_preparation.prepare_scanner_runtime(self.plugin)
+            result = runtime_preparation.prepare_scanner_runtime(self.plugin)
+            if result.get('state') == 'error':
+                self.setup_failure = result.get('error')
         except Exception as error:
+            self.setup_failure = str(error)
             log.error(f"Unable to prepare the scanner runtime: {error}")
         finally:
             self.preparing = False
@@ -326,19 +347,26 @@ class AutomaticIntegration:
 
 
 class UnavailableAutomaticIntegration:
-    def __init__(self, plugin, error):
+    def __init__(self, plugin, host, error):
         self.plugin = plugin
+        self.host = host
         self.coordinator = UnavailableScanCoordinator(error)
         log.error(self.coordinator.compatibility_error)
 
     def install(self):
         self.plugin.scan_coordinator = self.coordinator
         _register_actions(
-            self.plugin,
+            self.plugin, self.host.config,
             tuple((UnavailableAutomaticAction, spec)
                   for spec in ACTION_SPECS.values()))
 
+    def resources_changed(self):
+        pass
+
     def settings_rows(self):
+        if self.host.config.mode == 'companion':
+            return [Adw.ActionRow(title="Automatic stratagem settings",
+                                  subtitle=self.coordinator.compatibility_error)]
         rows = [
             Adw.SwitchRow(
                 title="Enable automatic stratagems",
@@ -360,8 +388,8 @@ class UnavailableAutomaticIntegration:
         self.coordinator.shutdown()
 
 
-def create_integration(plugin):
+def create_integration(plugin, host):
     try:
-        return AutomaticIntegration(plugin)
+        return AutomaticIntegration(plugin, host)
     except Exception as error:
-        return UnavailableAutomaticIntegration(plugin, error)
+        return UnavailableAutomaticIntegration(plugin, host, error)

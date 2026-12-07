@@ -18,7 +18,7 @@ class RuntimePreparationTests(unittest.TestCase):
     def setUp(self):
         self.settings = {'automatic_stratagems_enabled': True}
         self.plugin = types.SimpleNamespace(
-            PATH='/tmp/plugin', get_settings=lambda: dict(self.settings))
+            PATH='/tmp/plugin', _automatic_integration=types.SimpleNamespace(host=Mock()), get_settings=lambda: dict(self.settings))
 
     def message(self, status=None, *, raised=None):
         ensure = Mock(return_value=status, side_effect=raised)
@@ -26,7 +26,8 @@ class RuntimePreparationTests(unittest.TestCase):
              patch.object(self.mod, 'log') as log:
             message = self.mod.prepare_after_setup_failure(
                 self.plugin, RuntimeError('Scanner Python is missing'))
-        ensure.assert_called_once_with('/tmp/plugin', self.settings)
+        ensure.assert_called_once_with('/tmp/plugin', self.settings,
+                                       config=self.plugin._automatic_integration.host.config)
         return message, log
 
     def test_preparation_uses_the_plugin_path_and_current_settings(self):
@@ -34,7 +35,8 @@ class RuntimePreparationTests(unittest.TestCase):
         with patch.object(self.mod, 'ensure_scanner_runtime',
                           return_value=status) as ensure:
             self.assertIs(self.mod.prepare_scanner_runtime(self.plugin), status)
-        ensure.assert_called_once_with('/tmp/plugin', self.settings)
+        ensure.assert_called_once_with('/tmp/plugin', self.settings,
+                                       config=self.plugin._automatic_integration.host.config)
 
     def test_preparation_lets_its_failure_reach_the_caller(self):
         with patch.object(self.mod, 'ensure_scanner_runtime',

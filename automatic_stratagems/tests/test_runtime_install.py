@@ -2,6 +2,7 @@ import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from functools import partial
 import shutil
 import signal
 import subprocess
@@ -16,6 +17,8 @@ from automatic_stratagems.provision import runtime_install
 from automatic_stratagems.provision.runtime_profile import ScanSetupError
 
 
+EMBEDDED = runtime_install.FeatureConfig.for_plugin('owner', '/plugin', '/data', 'embedded')
+ensure_embedded = partial(runtime_install.ensure_scanner_runtime, config=EMBEDDED)
 ENABLED = {runtime_install.FEATURE_SETTING: True}
 
 
@@ -26,18 +29,18 @@ def settings_document(settings):
 
 class FeatureFlagTests(unittest.TestCase):
     def test_feature_is_disabled_unless_the_setting_is_exactly_true(self):
-        self.assertFalse(runtime_install.feature_enabled({}))
-        self.assertFalse(runtime_install.feature_enabled(
+        self.assertFalse(runtime_install.feature_enabled(EMBEDDED, {}))
+        self.assertFalse(runtime_install.feature_enabled(EMBEDDED,
             {runtime_install.FEATURE_SETTING: False}))
-        self.assertFalse(runtime_install.feature_enabled(
+        self.assertFalse(runtime_install.feature_enabled(EMBEDDED,
             {runtime_install.FEATURE_SETTING: 'true'}))
-        self.assertTrue(runtime_install.feature_enabled(
+        self.assertTrue(runtime_install.feature_enabled(EMBEDDED,
             {runtime_install.FEATURE_SETTING: True}))
 
     def test_ensure_skips_installation_while_the_feature_is_disabled(self):
         calls = []
         with tempfile.TemporaryDirectory() as directory:
-            status = runtime_install.ensure_scanner_runtime(
+            status = ensure_embedded(
                 Path(directory), {}, flatpak=True,
                 check=lambda: calls.append('check'),
                 install=lambda: calls.append('install'))
@@ -66,7 +69,7 @@ class EnsureRuntimeTests(unittest.TestCase):
             installed.set()
 
         def ensure(root, check_runtime):
-            return runtime_install.ensure_scanner_runtime(
+            return ensure_embedded(
                 root, ENABLED, flatpak=False, check=check_runtime, install=install)
 
         def ensure_again(root):
@@ -97,7 +100,7 @@ class EnsureRuntimeTests(unittest.TestCase):
     def test_ensure_reports_ready_without_installing_a_valid_runtime(self):
         calls = []
         with tempfile.TemporaryDirectory() as directory:
-            status = runtime_install.ensure_scanner_runtime(
+            status = ensure_embedded(
                 Path(directory), ENABLED, flatpak=True,
                 check=lambda: calls.append('check'),
                 install=lambda: calls.append('install'))
@@ -113,7 +116,7 @@ class EnsureRuntimeTests(unittest.TestCase):
                 raise ScanSetupError('Scanner Python is missing')
 
         with tempfile.TemporaryDirectory() as directory:
-            status = runtime_install.ensure_scanner_runtime(
+            status = ensure_embedded(
                 Path(directory), ENABLED, flatpak=False,
                 check=check, install=lambda: calls.append('install'))
         self.assertEqual(status['state'], runtime_install.STATE_INSTALLED)
@@ -130,7 +133,7 @@ class EnsureRuntimeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            status = runtime_install.ensure_scanner_runtime(
+            status = ensure_embedded(
                 root, ENABLED, flatpak=False, check=check, install=lambda: None)
             recorded = runtime_install.read_status(root)
         self.assertEqual(status['state'], runtime_install.STATE_INSTALLED)
@@ -144,7 +147,7 @@ class EnsureRuntimeTests(unittest.TestCase):
             raise ScanSetupError('Cannot download scanner runtime source')
 
         with tempfile.TemporaryDirectory() as directory:
-            status = runtime_install.ensure_scanner_runtime(
+            status = ensure_embedded(
                 Path(directory), ENABLED, flatpak=True,
                 check=lambda: (_ for _ in ()).throw(ScanSetupError('absent')),
                 install=install)
@@ -154,7 +157,7 @@ class EnsureRuntimeTests(unittest.TestCase):
 
     def test_a_ready_runtime_records_no_previous_error(self):
         with tempfile.TemporaryDirectory() as directory:
-            status = runtime_install.ensure_scanner_runtime(
+            status = ensure_embedded(
                 Path(directory), ENABLED, flatpak=True, check=lambda: None,
                 install=lambda: None)
         self.assertNotIn('previous_error', status)
@@ -165,7 +168,7 @@ class EnsureRuntimeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            runtime_install.ensure_scanner_runtime(
+            ensure_embedded(
                 root, ENABLED, flatpak=True, check=check, install=lambda: None)
             recorded = runtime_install.read_status(root)
         self.assertEqual(recorded['state'], runtime_install.STATE_ERROR)
@@ -180,7 +183,7 @@ class EnsureRuntimeTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            status = runtime_install.ensure_scanner_runtime(
+            status = ensure_embedded(
                 root, ENABLED, flatpak=True, check=check, install=install)
             size = runtime_install.status_path(root).stat().st_size
             recorded = runtime_install.read_status(root)
@@ -208,7 +211,7 @@ class EnsureRuntimeTests(unittest.TestCase):
             raise ScanSetupError('Cannot download scanner runtime source')
 
         with tempfile.TemporaryDirectory() as directory:
-            status = runtime_install.ensure_scanner_runtime(
+            status = ensure_embedded(
                 Path(directory), ENABLED, flatpak=True,
                 check=lambda: (_ for _ in ()).throw(ScanSetupError('absent')),
                 install=install)
@@ -220,7 +223,7 @@ class EnsureRuntimeTests(unittest.TestCase):
             raise ScanSetupError('Missing scanner dependency: evdev')
 
         with tempfile.TemporaryDirectory() as directory:
-            status = runtime_install.ensure_scanner_runtime(
+            status = ensure_embedded(
                 Path(directory), ENABLED, flatpak=False,
                 check=check, install=lambda: None)
         self.assertEqual(status['state'], runtime_install.STATE_ERROR)
@@ -231,7 +234,7 @@ class EnsureRuntimeTests(unittest.TestCase):
             raise OSError('disk full')
 
         with tempfile.TemporaryDirectory() as directory:
-            status = runtime_install.ensure_scanner_runtime(
+            status = ensure_embedded(
                 Path(directory), ENABLED, flatpak=True,
                 check=lambda: (_ for _ in ()).throw(ScanSetupError('absent')),
                 install=install)
@@ -241,7 +244,7 @@ class EnsureRuntimeTests(unittest.TestCase):
     def test_ensure_writes_a_status_record_that_reads_back(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            status = runtime_install.ensure_scanner_runtime(
+            status = ensure_embedded(
                 root, ENABLED, flatpak=True, check=lambda: None,
                 install=lambda: None)
             recorded = runtime_install.read_status(root)
@@ -420,7 +423,7 @@ class DefaultInstallerTests(unittest.TestCase):
             root = Path(directory)
             with (patch.object(runtime_install, 'install_scanner_venv') as venv_install,
                   patch.object(runtime_install, 'install_runtime') as payload_install):
-                status = runtime_install.ensure_scanner_runtime(
+                status = ensure_embedded(
                     root, ENABLED, flatpak=False, check=self.failing_check(calls))
             venv_install.assert_called_once_with(root)
             payload_install.assert_not_called()
@@ -432,7 +435,7 @@ class DefaultInstallerTests(unittest.TestCase):
             root = Path(directory)
             with (patch.object(runtime_install, 'install_scanner_venv') as venv_install,
                   patch.object(runtime_install, 'install_runtime') as payload_install):
-                status = runtime_install.ensure_scanner_runtime(
+                status = ensure_embedded(
                     root, ENABLED, flatpak=True, check=self.failing_check(calls))
             payload_install.assert_called_once_with(root)
             venv_install.assert_not_called()
@@ -460,7 +463,7 @@ class InstallHookTests(unittest.TestCase):
     def test_an_enabled_plugin_reads_back_as_enabled(self):
         with tempfile.TemporaryDirectory() as directory:
             plugin_root = self.installed_tree(directory, ENABLED)
-            self.assertIs(runtime_install.feature_enabled(
+            self.assertIs(runtime_install.feature_enabled(EMBEDDED,
                 runtime_install.installed_plugin_settings(plugin_root)), True)
 
     def test_pre_envelope_flat_plugin_settings_are_still_read(self):
@@ -547,7 +550,7 @@ class InstallHookTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             plugin_root = self.installed_tree(
                 directory, {runtime_install.FEATURE_SETTING: False})
-            (plugin_root / '__install__.py').write_bytes(hook.read_bytes())
+            (plugin_root / '__install__.py').write_text(hook.read_text().replace('MODE = "companion"', 'MODE = "embedded"'))
             # Link the feature's contents but not its runtime/ payload directory,
             # so the status record lands in this tree and a record left by an
             # earlier run cannot satisfy the assertion.
@@ -568,7 +571,7 @@ class InstallHookTests(unittest.TestCase):
     def run_hook(self, plugin_root):
         feature = Path(runtime_install.__file__).resolve().parents[1]
         hook = feature.parent / '__install__.py'
-        (plugin_root / '__install__.py').write_bytes(hook.read_bytes())
+        (plugin_root / '__install__.py').write_text(hook.read_text().replace('MODE = "companion"', 'MODE = "embedded"'))
         installed_feature = plugin_root / 'automatic_stratagems'
         installed_feature.mkdir()
         for entry in feature.iterdir():

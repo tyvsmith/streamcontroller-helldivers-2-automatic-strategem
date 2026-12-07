@@ -10,7 +10,8 @@ STOP_GRACE_SECONDS = 2.0
 
 def prepare_scanner_runtime(plugin):
     """Prepare the runtime from the plugin's current settings; return the recorded status."""
-    return ensure_scanner_runtime(plugin.PATH, plugin.get_settings())
+    return ensure_scanner_runtime(plugin.PATH, plugin.get_settings(),
+                                  config=plugin._automatic_integration.host.config)
 
 
 def stop_runtime_install(grace=STOP_GRACE_SECONDS):

@@ -62,12 +62,13 @@ class CheckImportsToolTests(unittest.TestCase):
 
     def test_stdlib_only_shared_hostexec_provision_and_install_hook_pass(self):
         write(self.root, "automatic_stratagems/__init__.py", "")
+        write(self.root, "automatic_stratagems/host.py", "")
         write(self.root, "automatic_stratagems/shared/fs.py", "import os\nimport json\n")
         write(self.root, "automatic_stratagems/hostexec/run.py", "import subprocess\n")
         write(self.root, "automatic_stratagems/provision/setup.py", "import shutil\n")
         write(self.root, "__install__.py", "import sys\n")
         out = self.assertPasses()
-        self.assertIn("5 files OK", out)
+        self.assertIn("6 files OK", out)
 
     def test_package_init_run_by_host_scripts_and_install_hook_is_stdlib_only(self):
         write(self.root, "automatic_stratagems/__init__.py", "import gi\n")
@@ -251,13 +252,14 @@ class CheckImportsSubprocessTests(unittest.TestCase):
 
     def test_no_arguments_checks_every_rule(self):
         write(self.root, "automatic_stratagems/__init__.py", "")
+        write(self.root, "automatic_stratagems/host.py", "")
         write(self.root, "automatic_stratagems/shared/fs.py", "import os\n")
         write(self.root, "automatic_stratagems/hostexec/run.py", "import subprocess\n")
         write(self.root, "automatic_stratagems/provision/setup.py", "import shutil\n")
         write(self.root, "__install__.py", "import sys\n")
         result = self.run_cli()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("5 files OK", result.stdout)
+        self.assertIn("6 files OK", result.stdout)
 
     def test_unknown_scope_exits_two(self):
         result = self.run_cli("nope")
