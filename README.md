@@ -1,4 +1,4 @@
-[![A diver’s wrist displays a stratagem code beside a Stream Deck filled with stratagem icons](store/thumbnail.png)](docs/branding/header.png)
+![A diver’s wrist displays a stratagem code beside a Stream Deck filled with stratagem icons](store/thumbnail.png)
 
 # HELLDIVERS 2 Automatic Stratagems
 
