@@ -2,7 +2,6 @@
 from contextlib import closing
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import sqlite3
 from threading import RLock
@@ -137,13 +136,10 @@ def scanner_cache(directory=None, *, root=None, matcher_paths=None, upstream_roo
     import PIL
 
     root = Path(root) if root is not None else Path(__file__).resolve().parents[2]
-    from .resources import catalog_root
+    from .resources import catalog_root, scanner_cache_root
     upstream_root = Path(upstream_root) if upstream_root is not None else catalog_root()
     if directory is None:
-        cache_home = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
-        if not cache_home.is_absolute():
-            cache_home = Path.home() / '.cache'
-        directory = cache_home / 'net_ty_helldivers_2_companion' / 'recognition'
+        directory = scanner_cache_root() / 'recognition'
     if matcher_paths is None:
         matcher_paths = [root / 'automatic_stratagems' / 'scanner' / name for name in
                          ('stratagem_detection.py', 'icon_normalization.py',

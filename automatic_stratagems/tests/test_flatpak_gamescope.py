@@ -17,6 +17,7 @@ from automatic_stratagems.hostexec import gamescope_flatpak as gf
 from automatic_stratagems.scanner.capture.gamescope import capture_into_shared_path
 from automatic_stratagems.scanner.errors import ScanError
 from automatic_stratagems.shared.gamescope_target import FlatpakGamescopeTarget
+from automatic_stratagems.tests.package_loader import PACKAGE
 
 
 class FlatpakGamescopeTests(unittest.TestCase):
@@ -73,7 +74,7 @@ class FlatpakGamescopeTests(unittest.TestCase):
                 Image.new('RGB', (20, 10), 'red').save(capture)
                 return subprocess.CompletedProcess(argv, 0)
 
-            with hc.create_host_job(base=root / 'jobs', hard_timeout=3) as job:
+            with hc.create_host_job(base=root / 'jobs', hard_timeout=3, owner_id=PACKAGE) as job:
                 output = job.path / 'gamescope-test' / 'capture.png'
                 output.parent.mkdir(mode=0o700)
                 with patch.object(gf, 'validate_flatpak_gamescope_target',
@@ -193,7 +194,7 @@ class FlatpakGamescopeTests(unittest.TestCase):
             cache.mkdir()
             target = self.target(cache)
             proc = self.namespace(root, target)
-            with hc.create_host_job(base=root / 'jobs', hard_timeout=3) as job:
+            with hc.create_host_job(base=root / 'jobs', hard_timeout=3, owner_id=PACKAGE) as job:
                 output = job.path / 'gamescope-test' / 'capture.png'
                 output.parent.mkdir(mode=0o700)
                 with patch.object(gf, 'validate_flatpak_gamescope_target',
@@ -217,7 +218,7 @@ class FlatpakGamescopeTests(unittest.TestCase):
             target = self.target(cache)
             cancel = object()
             with hc.create_host_job(base=Path(directory) / 'jobs',
-                                    hard_timeout=3) as job:
+                                    hard_timeout=3, owner_id=PACKAGE) as job:
                 output = job.path / 'gamescope-test' / 'capture.png'
                 output.parent.mkdir(mode=0o700)
                 with patch.dict(os.environ, hc.host_job_environment(job)), \
@@ -244,7 +245,7 @@ class FlatpakGamescopeTests(unittest.TestCase):
             cache = root / 'cache'
             cache.mkdir()
             target = self.target(cache)
-            with hc.create_host_job(base=root / 'jobs', hard_timeout=3) as job:
+            with hc.create_host_job(base=root / 'jobs', hard_timeout=3, owner_id=PACKAGE) as job:
                 output = job.path / 'gamescope-test' / 'capture.png'
                 output.parent.mkdir(mode=0o700)
                 with patch.dict(os.environ, hc.host_job_environment(job)), \
@@ -263,7 +264,7 @@ class FlatpakGamescopeTests(unittest.TestCase):
             cache = root / 'cache'
             cache.mkdir()
             target = self.target(cache)
-            with hc.create_host_job(base=root / 'jobs', hard_timeout=3) as job:
+            with hc.create_host_job(base=root / 'jobs', hard_timeout=3, owner_id=PACKAGE) as job:
                 output = job.path / 'gamescope-test' / 'capture.png'
                 output.parent.mkdir(mode=0o700)
                 with patch.dict(os.environ, hc.host_job_environment(job)), \
@@ -284,7 +285,7 @@ class FlatpakGamescopeTests(unittest.TestCase):
             cache = root / 'cache'
             cache.mkdir()
             target = self.target(cache)
-            with hc.create_host_job(base=root / 'jobs', hard_timeout=3) as job:
+            with hc.create_host_job(base=root / 'jobs', hard_timeout=3, owner_id=PACKAGE) as job:
                 output = job.path / 'gamescope-test' / 'capture.png'
                 output.parent.mkdir(mode=0o700)
                 with patch.dict(os.environ, hc.host_job_environment(job)), \
@@ -302,7 +303,7 @@ class FlatpakGamescopeTests(unittest.TestCase):
             cache = root / 'cache'
             cache.mkdir()
             target = self.target(cache)
-            with hc.create_host_job(base=root / 'jobs', hard_timeout=3) as job:
+            with hc.create_host_job(base=root / 'jobs', hard_timeout=3, owner_id=PACKAGE) as job:
                 output = job.path / 'gamescope-test' / 'capture.png'
                 output.parent.mkdir(mode=0o700)
                 cleanup = hc.HostCleanupUnconfirmed('cleanup unconfirmed')
@@ -320,7 +321,7 @@ class FlatpakGamescopeTests(unittest.TestCase):
             cache = root / 'cache'
             cache.mkdir()
             target = self.target(cache)
-            with hc.create_host_job(base=root / 'jobs', hard_timeout=3) as job:
+            with hc.create_host_job(base=root / 'jobs', hard_timeout=3, owner_id=PACKAGE) as job:
                 output = job.path / 'gamescope-test' / 'capture.png'
                 output.parent.mkdir(mode=0o700)
                 with patch.dict(os.environ, hc.host_job_environment(job)), \
@@ -342,7 +343,7 @@ class FlatpakGamescopeTests(unittest.TestCase):
             cache = root / 'cache'
             cache.mkdir()
             target = self.target(cache)
-            with hc.create_host_job(base=root / 'jobs', hard_timeout=3) as job:
+            with hc.create_host_job(base=root / 'jobs', hard_timeout=3, owner_id=PACKAGE) as job:
                 record, capture_dir = self.record_directory(job, target)
                 sibling = capture_dir / 'unrelated'
                 sibling.write_text('keep')
@@ -360,7 +361,7 @@ class FlatpakGamescopeTests(unittest.TestCase):
             cache = root / 'cache'
             cache.mkdir()
             target = self.target(cache)
-            with hc.create_host_job(base=root / 'jobs', hard_timeout=3) as job:
+            with hc.create_host_job(base=root / 'jobs', hard_timeout=3, owner_id=PACKAGE) as job:
                 record, capture_dir = self.record_directory(job, target)
                 saved = capture_dir.with_name(capture_dir.name + '-saved')
                 capture_dir.rename(saved)
@@ -383,7 +384,7 @@ class FlatpakGamescopeTests(unittest.TestCase):
             cache.mkdir()
             target = self.target(cache)
             proc = self.namespace(root, target)
-            with hc.create_host_job(base=root / 'jobs', hard_timeout=5) as job:
+            with hc.create_host_job(base=root / 'jobs', hard_timeout=5, owner_id=PACKAGE) as job:
                 output = job.path / 'gamescope-test' / 'capture.png'
                 output.parent.mkdir(mode=0o700)
                 script = '''
@@ -394,7 +395,7 @@ from automatic_stratagems.hostexec import gamescope_flatpak as gf
 from automatic_stratagems.shared.gamescope_target import FlatpakGamescopeTarget
 from automatic_stratagems.shared.host_job import HostJob
 target = FlatpakGamescopeTarget.from_dict(json.loads(__import__('sys').argv[1]))
-job = HostJob(Path(__import__('sys').argv[2]), __import__('sys').argv[3], int(__import__('sys').argv[4]))
+job = HostJob(Path(__import__('sys').argv[2]), __import__('sys').argv[3], int(__import__('sys').argv[4]), __import__('sys').argv[7])
 gf.validate_flatpak_gamescope_target = lambda value, **kwargs: value
 gf.subprocess.run = lambda *args, **kwargs: time.sleep(60)
 gf.capture_on_host(target, Path(__import__('sys').argv[5]), deadline=time.monotonic() + 60, job=job, proc_root=Path(__import__('sys').argv[6]))
@@ -402,7 +403,7 @@ gf.capture_on_host(target, Path(__import__('sys').argv[5]), deadline=time.monoto
                 process = subprocess.Popen([
                     sys.executable, '-c', script,
                     json.dumps(target.to_dict()), str(job.path), job.nonce,
-                    str(job.hard_deadline), str(output), str(proc)])
+                    str(job.hard_deadline), str(output), str(proc), job.owner_id])
                 record = output.parent / gf.RECORD_NAME
                 deadline = time.monotonic() + 2
                 while not record.exists() and time.monotonic() < deadline:
@@ -411,7 +412,7 @@ gf.capture_on_host(target, Path(__import__('sys').argv[5]), deadline=time.monoto
                 process.kill()
                 process.wait(timeout=2)
                 self.assertLess(process.returncode, 0)
-                value, _ = gf._read_record(record)
+                value, _ = gf._read_record(record, job.owner_id)
                 capture_dir = Path(value['directory'])
                 self.assertTrue(capture_dir.exists())
                 gf._remove_recorded_directory(record, job)

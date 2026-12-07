@@ -33,6 +33,8 @@ SUCCESS_BYTES = b"dummytransport-success\0bytes\n"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from automatic_stratagems.tests.package_loader import PACKAGE
+
 
 def _session_environment():
     environment = os.environ.copy()
@@ -382,7 +384,7 @@ def _run_scenario(target, root, scenario):
                                    side_effect=recording_popen)
 
     try:
-        with host_commands.create_host_job(base=base, hard_timeout=4) as job:
+        with host_commands.create_host_job(base=base, hard_timeout=4, owner_id=PACKAGE) as job:
             job_path = job.path
             environment = host_commands.host_job_environment(job)
             with patch.dict(os.environ, environment, clear=False):

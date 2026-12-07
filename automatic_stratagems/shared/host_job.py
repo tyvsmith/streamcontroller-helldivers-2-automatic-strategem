@@ -7,9 +7,9 @@ from pathlib import Path
 import stat
 
 from .fs import read_capped
+from .identity import validate_owner
 
 
-OWNER = "net_ty_helldivers_2_companion"
 VERSION = 1
 REGISTRY_FILE = "registry.json"
 STATE_LIMIT = 4096
@@ -24,6 +24,10 @@ class HostJob:
     path: Path
     nonce: str
     hard_deadline: int
+    owner_id: str
+
+    def __post_init__(self):
+        validate_owner(self.owner_id)
 
 
 def _read_json(path):
@@ -45,7 +49,7 @@ def _read_json(path):
 
 
 def _registry_value(job):
-    return {"version": VERSION, "owner": OWNER, "nonce": job.nonce,
+    return {"version": VERSION, "owner": job.owner_id, "nonce": job.nonce,
             "hard_deadline": job.hard_deadline}
 
 

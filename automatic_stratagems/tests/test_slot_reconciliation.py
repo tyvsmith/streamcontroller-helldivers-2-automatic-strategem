@@ -4,7 +4,7 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-from .package_loader import plugin_module
+from .package_loader import PACKAGE, plugin_module
 
 CONTEXT = ('deck', '/tmp/HD2.json', 'HD2')
 
@@ -59,6 +59,7 @@ class Host:
     """The coordinator surface the reconciler reaches through."""
 
     def __init__(self, mod, *actions):
+        self.host = types.SimpleNamespace(config=types.SimpleNamespace(owner_id=PACKAGE))
         self.actions = list(actions)
         self.sessions = {}
         self.cancel_context = Mock()
@@ -99,7 +100,7 @@ class SlotPolicyTests(ModuleTestCase):
         self.assertEqual(self.mod.settings_color_filter({}), 'any')
 
     def test_layout_is_unavailable_without_page_topology(self):
-        self.assertIsNone(self.mod.resolved_layout(Automatic()))
+        self.assertIsNone(self.mod.resolved_layout(Automatic(), owner_id=PACKAGE))
 
     def test_layout_reserves_explicit_slots_then_allocates_by_row_column_state_index(self):
         group = {'group': 'HD2'}
@@ -110,7 +111,7 @@ class SlotPolicyTests(ModuleTestCase):
             (0, 0, 0, 1, dict(group), 'later-index'),
             (0, 0, 0, 0, dict(group), 'first'),
             (2, 0, 0, 0, {'group': 'other'}, 'other-group'))
-        layout = self.mod.resolved_layout(Automatic(page=page))
+        layout = self.mod.resolved_layout(Automatic(page=page), owner_id=PACKAGE)
         self.assertEqual([(position, action_object, slot)
                           for position, _, action_object, slot in layout], [
             ((0, 0, 0, 0), 'first', 2),
@@ -123,7 +124,7 @@ class SlotPolicyTests(ModuleTestCase):
     def test_layout_uses_the_requested_group_over_the_action_group(self):
         page = topology((0, 0, 0, 0, {'group': 'HD2'}, 'mine'),
                         (1, 0, 0, 0, {'group': 'other'}, 'theirs'))
-        layout = self.mod.resolved_layout(Automatic(page=page), 'other')
+        layout = self.mod.resolved_layout(Automatic(page=page), 'other', owner_id=PACKAGE)
         self.assertEqual([(action_object, slot) for _, _, action_object, slot in layout],
                          [('theirs', 1)])
 
@@ -132,7 +133,7 @@ class SlotPolicyTests(ModuleTestCase):
                    for slot in range(1, 100)]
         page = topology(*records, (0, 1, 0, 0, {'group': 'HD2'}, None))
         with self.assertRaisesRegex(ValueError, 'No automatic slots remain'):
-            self.mod.resolved_layout(Automatic(page=page))
+            self.mod.resolved_layout(Automatic(page=page), owner_id=PACKAGE)
 
 
 class SlotReconcilerTests(ModuleTestCase):

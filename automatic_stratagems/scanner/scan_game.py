@@ -25,6 +25,7 @@ from PIL import Image, ImageDraw
 from automatic_stratagems.host_commands import HostCommandError
 
 from .errors import ScanError
+from .resources import scanner_owner
 from .image_decode import decode_image
 from .limits import MAX_ENCODED_IMAGE_BYTES
 from .capture_backends import BACKENDS, scan_live
@@ -370,7 +371,7 @@ def prepare_debug_directory(path):
             value = json.loads(marker.read_text()) if safe else None
             owned = (safe and
                      isinstance(value, dict) and
-                     value.get('owner') == 'net_ty_helldivers_2_companion' and
+                     value.get('owner') == scanner_owner() and
                      value.get('status') == 'open' and value.get('version') == 1)
         except (OSError, ValueError, UnicodeError):
             owned = False

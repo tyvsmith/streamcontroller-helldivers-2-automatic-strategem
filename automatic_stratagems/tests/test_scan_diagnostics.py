@@ -10,6 +10,7 @@ from unittest.mock import patch
 import uuid
 
 from automatic_stratagems import scan_diagnostics, scan_runner
+from automatic_stratagems.tests.package_loader import PACKAGE
 
 
 class ScanDiagnosticsTests(unittest.TestCase):
@@ -39,45 +40,45 @@ class ScanDiagnosticsTests(unittest.TestCase):
         self.assertFalse([name for name in imported if 'scan_runner' in name])
 
     def test_close_records_status_and_refuses_closed_or_unowned_runs(self):
-        run = scan_diagnostics.prepare_diagnostic_run(self.cache)
+        run = scan_diagnostics.prepare_diagnostic_run(self.cache, PACKAGE)
         before = time.time()
-        scan_diagnostics.close_diagnostic_run(run, 'failed')
+        scan_diagnostics.close_diagnostic_run(run, 'failed', PACKAGE)
         marker = self.marker(run)
         self.assertEqual(marker['status'], 'failed')
         self.assertGreaterEqual(marker['completed_at'], before)
         with self.assertRaisesRegex(ValueError, 'not open and owned'):
-            scan_diagnostics.close_diagnostic_run(run, 'complete')
+            scan_diagnostics.close_diagnostic_run(run, 'complete', PACKAGE)
         self.assertEqual(self.marker(run)['status'], 'failed')
 
-        foreign = scan_diagnostics.prepare_diagnostic_run(self.cache)
+        foreign = scan_diagnostics.prepare_diagnostic_run(self.cache, PACKAGE)
         scan_diagnostics._write_marker(foreign / scan_diagnostics.RUN_MARKER,
                                        dict(self.marker(foreign), owner='someone-else'))
         with self.assertRaisesRegex(ValueError, 'not open and owned'):
-            scan_diagnostics.close_diagnostic_run(foreign, 'complete')
+            scan_diagnostics.close_diagnostic_run(foreign, 'complete', PACKAGE)
         with self.assertRaisesRegex(ValueError, 'not open and owned'):
-            scan_diagnostics.close_diagnostic_run(self.parent / 'missing', 'complete')
+            scan_diagnostics.close_diagnostic_run(self.parent / 'missing', 'complete', PACKAGE)
 
     def test_prune_enforces_byte_limit_oldest_completed_first(self):
         runs = []
         for _ in range(3):
-            run = scan_diagnostics.prepare_diagnostic_run(self.cache)
+            run = scan_diagnostics.prepare_diagnostic_run(self.cache, PACKAGE)
             (run / 'frame.bin').write_bytes(b'x' * 1000)
-            scan_diagnostics.close_diagnostic_run(run, 'complete')
+            scan_diagnostics.close_diagnostic_run(run, 'complete', PACKAGE)
             runs.append(run)
             time.sleep(.01)
-        live = scan_diagnostics.prepare_diagnostic_run(self.cache)
+        live = scan_diagnostics.prepare_diagnostic_run(self.cache, PACKAGE)
         (live / 'frame.bin').write_bytes(b'x' * 5000)
         # Markers add roughly 200 bytes per run: about 8,770 bytes in total.
         with patch.object(scan_diagnostics, 'MAX_DIAGNOSTIC_BYTES', 7000):
-            scan_diagnostics.prune_diagnostics(self.cache)
+            scan_diagnostics.prune_diagnostics(self.cache, PACKAGE)
         self.assertEqual([run.exists() for run in runs], [False, False, True])
         self.assertTrue(live.exists())
 
     def test_prune_never_removes_open_runs_even_over_the_limits(self):
-        live = scan_diagnostics.prepare_diagnostic_run(self.cache)
+        live = scan_diagnostics.prepare_diagnostic_run(self.cache, PACKAGE)
         with patch.object(scan_diagnostics, 'MAX_DIAGNOSTIC_RUNS', 0), \
              patch.object(scan_diagnostics, 'MAX_DIAGNOSTIC_BYTES', 0):
-            scan_diagnostics.prune_diagnostics(self.cache)
+            scan_diagnostics.prune_diagnostics(self.cache, PACKAGE)
         self.assertTrue(live.exists())
         self.assertEqual(self.marker(live)['status'], 'open')
 
@@ -89,14 +90,14 @@ class ScanDiagnosticsTests(unittest.TestCase):
         self.cache.mkdir()
         (self.cache / 'run-keep').mkdir()
         with self.assertRaisesRegex(ValueError, 'not owned'):
-            scan_diagnostics.prune_diagnostics(self.cache)
+            scan_diagnostics.prune_diagnostics(self.cache, PACKAGE)
         self.assertTrue((self.cache / 'run-keep').exists())
 
     def test_symlink_in_an_ancestor_is_rejected(self):
         (self.parent / 'real').mkdir()
         (self.parent / 'alias').symlink_to(self.parent / 'real', target_is_directory=True)
         with self.assertRaisesRegex(ValueError, 'symlink'):
-            scan_diagnostics.prepare_diagnostic_run(self.parent / 'alias' / 'nested' / 'cache')
+            scan_diagnostics.prepare_diagnostic_run(self.parent / 'alias' / 'nested' / 'cache', PACKAGE)
         self.assertEqual(list((self.parent / 'real').iterdir()), [])
 
     def test_marker_is_private_and_create_refuses_existing_paths(self):
@@ -166,11 +167,11 @@ class ScanDiagnosticsTests(unittest.TestCase):
 
     @unittest.skipUnless(Path('/proc/sys/kernel/random/boot_id').exists(), 'requires procfs')
     def test_prune_closes_open_run_from_another_boot(self):
-        run = scan_diagnostics.prepare_diagnostic_run(self.cache)
+        run = scan_diagnostics.prepare_diagnostic_run(self.cache, PACKAGE)
         marker = self.marker(run)
         marker['runner'] = {'pid': 1, 'boot_id': str(uuid.uuid4()), 'start_time': '1'}
         scan_diagnostics._write_marker(run / scan_diagnostics.RUN_MARKER, marker)
-        scan_diagnostics.prune_diagnostics(self.cache)
+        scan_diagnostics.prune_diagnostics(self.cache, PACKAGE)
         marker = self.marker(run)
         self.assertEqual((marker['status'], marker['reason']), ('failed', 'abandoned runner'))
         self.assertTrue(run.exists())

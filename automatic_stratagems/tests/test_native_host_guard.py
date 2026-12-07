@@ -13,6 +13,7 @@ from unittest.mock import patch
 from automatic_stratagems import host_commands as hc
 from automatic_stratagems.scanner.capture import command as gc
 from automatic_stratagems.tests.process_support import process_is_live
+from automatic_stratagems.tests.package_loader import PACKAGE
 
 
 class NativeHostGuardTests(unittest.TestCase):
@@ -115,7 +116,7 @@ class NativeHostGuardTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
             child_marker = base / 'child.json'
-            with hc.create_host_job(base=base, hard_timeout=5) as job, \
+            with hc.create_host_job(base=base, hard_timeout=5, owner_id=PACKAGE) as job, \
                     self._job_environment(job):
                 output = gc.run_command(
                     self._success_command(child_marker), host=True,
@@ -146,7 +147,7 @@ class NativeHostGuardTests(unittest.TestCase):
                         cancelled.set()
                     setter = threading.Thread(target=cancel_after_start, daemon=True)
                     setter.start()
-                with hc.create_host_job(base=base, hard_timeout=5) as job, \
+                with hc.create_host_job(base=base, hard_timeout=5, owner_id=PACKAGE) as job, \
                         self._job_environment(job):
                     command = self._hanging_command(
                         leader_marker, child_marker, noisy=mode == 'overflow')
@@ -178,7 +179,7 @@ class NativeHostGuardTests(unittest.TestCase):
     def test_missing_setsid_fails_before_operation_reservation(self):
         with tempfile.TemporaryDirectory() as temporary:
             base = Path(temporary)
-            with hc.create_host_job(base=base, hard_timeout=2) as job, \
+            with hc.create_host_job(base=base, hard_timeout=2, owner_id=PACKAGE) as job, \
                     self._job_environment(job), \
                     patch.object(gc, 'NATIVE_SETSID',
                                  '/missing/dummytransport-setsid'):

@@ -11,7 +11,6 @@ from .shared.bounded_json import read_bounded_json
 from .streamcontroller_adapter import (
     discard_cached_page, register_page, unregister_page)
 
-PLUGIN_ID = 'net_ty_helldivers_2_companion'
 MARKER = 'hd2_temporary_scan'
 MAX_PAGE_BYTES = 1024 * 1024
 LEGACY_SCREENSHOT_TRIGGERS = ('none', 'hotkey', 'script')
@@ -30,8 +29,8 @@ def valid_source_action(value):
             and type(value.get('index')) is int and value['index'] >= 0)
 
 
-def key_action(suffix, settings):
-    return {'states': {'0': {'actions': [{'id': f'{PLUGIN_ID}::{suffix}', 'settings': settings}],
+def key_action(owner_id, suffix, settings):
+    return {'states': {'0': {'actions': [{'id': f'{owner_id}::{suffix}', 'settings': settings}],
                             'image-control-action': 0, 'label-control-actions': [0, 0, 0],
                             'background-control-action': 0}}}
 
@@ -131,11 +130,12 @@ def _valid_current_identity(value):
 class TemporaryScanPages:
     """Own registration, navigation, and deletion of versioned generated pages."""
 
-    def __init__(self, directory, page_manager, state_store=None, owner=None):
+    def __init__(self, directory, page_manager, state_store=None, owner=None, *, owner_id):
         self.directory = Path(directory).resolve()
         self.manager = page_manager
         self.state_store = state_store
         self.owner = owner
+        self.owner_id = owner_id
         for path in self.directory.glob('*.json'):
             try:
                 self.metadata(str(path))
@@ -152,10 +152,9 @@ class TemporaryScanPages:
     def _unregister(self, path):
         unregister_page(self.owner, self.manager, path)
 
-    @staticmethod
-    def _metadata(data):
+    def _metadata(self, data):
         meta = data.get(MARKER) if isinstance(data, dict) else None
-        if (not isinstance(meta, dict) or meta.get('owner') != PLUGIN_ID
+        if (not isinstance(meta, dict) or meta.get('owner') != self.owner_id
                 or meta.get('version') not in (1, 2, 3, 4)
                 or not all(isinstance(meta.get(key), str) and meta[key]
                            for key in ('source_page', 'deck', 'group'))):
@@ -205,11 +204,11 @@ class TemporaryScanPages:
         scan_settings = {'group': group, 'scan_mode': 'update',
                          'capture_backend': backend, **image_settings}
         image_source = image_source_identity(scan_settings)
-        actions = [key_action('TemporaryScanBack', {'group': group}),
-                   key_action('ScanStratagems', scan_settings)]
-        actions.extend(key_action('AutomaticStratagem', {'group': group, 'slot': slot})
+        actions = [key_action(self.owner_id, 'TemporaryScanBack', {'group': group}),
+                   key_action(self.owner_id, 'ScanStratagems', scan_settings)]
+        actions.extend(key_action(self.owner_id, 'AutomaticStratagem', {'group': group, 'slot': slot})
                        for slot in range(1, rows * columns - 1))
-        data = {MARKER: dict(owner=PLUGIN_ID, version=4, source_page=str(Path(source_page).absolute()),
+        data = {MARKER: dict(owner=self.owner_id, version=4, source_page=str(Path(source_page).absolute()),
                             deck=controller.serial_number(), group=group,
                             source_action=dict(source_action),
                             image_source=image_source),
@@ -235,7 +234,7 @@ class TemporaryScanPages:
         keys = data.get('keys') if isinstance(data, dict) else None
         if not isinstance(keys, dict):
             raise ValueError('Invalid temporary scan page')
-        action_id = f'{PLUGIN_ID}::ScanStratagems'
+        action_id = f'{self.owner_id}::ScanStratagems'
         for key in keys.values():
             try:
                 actions = key['states']['0']['actions']

@@ -6,9 +6,6 @@ from .session_registry import scan_group
 from .streamcontroller_adapter import page_action_records
 
 
-AUTOMATIC_ACTION_ID = 'net_ty_helldivers_2_companion::AutomaticStratagem'
-
-
 def configured_slot(settings):
     try:
         value = int(settings.get('slot', -1))
@@ -17,8 +14,8 @@ def configured_slot(settings):
     return min(value, 99) if value > 0 else -1
 
 
-def resolved_layout(action, group=None):
-    records = page_action_records(action, AUTOMATIC_ACTION_ID)
+def resolved_layout(action, group=None, *, owner_id):
+    records = page_action_records(action, f'{owner_id}::AutomaticStratagem')
     if records is None:
         return None
     group = scan_group(action.get_settings()) if group is None else group
@@ -72,7 +69,7 @@ class SlotReconciler:
                       if isinstance(candidate, self.automatic_type)
                       and self.coordinator.context(candidate) == context]
         for candidate in candidates:
-            layout = resolved_layout(candidate, context[2])
+            layout = resolved_layout(candidate, context[2], owner_id=self.coordinator.host.config.owner_id)
             if layout is not None:
                 return ({slot: settings_color_filter(settings)
                          for _, settings, _, slot in layout}, True)

@@ -15,7 +15,6 @@ from .shared.fs import write_all
 
 MAX_DIAGNOSTIC_RUNS = 20
 MAX_DIAGNOSTIC_BYTES = 512 * 1024 * 1024
-DIAGNOSTIC_OWNER = "net_ty_helldivers_2_companion"
 CACHE_MARKER = ".hd2-diagnostics-cache.json"
 RUN_MARKER = ".hd2-scan-run.json"
 
@@ -111,41 +110,41 @@ def _process_state(identity):
     return "match" if start_time == identity["start_time"] else "mismatch"
 
 
-def prepare_diagnostic_run(cache_path):
+def prepare_diagnostic_run(cache_path, owner_id):
     cache = _reject_symlink(cache_path)
     if cache.exists():
         marker = _read_marker(cache / CACHE_MARKER)
-        if marker != {"owner": DIAGNOSTIC_OWNER, "version": 1}:
+        if marker != {"owner": owner_id, "version": 1}:
             raise ValueError(f"Diagnostic cache is not owned by this plugin: {cache}")
     else:
         cache.mkdir(parents=True, mode=0o700)
         _write_marker(cache / CACHE_MARKER,
-                      {"owner": DIAGNOSTIC_OWNER, "version": 1}, create=True)
+                      {"owner": owner_id, "version": 1}, create=True)
     os.chmod(cache, 0o700)
     run = Path(tempfile.mkdtemp(prefix="run-", dir=cache))
     os.chmod(run, 0o700)
     _write_marker(run / RUN_MARKER,
-                  {"owner": DIAGNOSTIC_OWNER, "version": 1,
+                  {"owner": owner_id, "version": 1,
                    "status": "open", "started_at": time.time(),
                    "runner": _process_identity()}, create=True)
     return run
 
 
-def close_diagnostic_run(run, status):
+def close_diagnostic_run(run, status, owner_id):
     marker_path = Path(run) / RUN_MARKER
     marker = _read_marker(marker_path)
-    if (not marker or marker.get("owner") != DIAGNOSTIC_OWNER or
+    if (not marker or marker.get("owner") != owner_id or
             marker.get("status") != "open"):
         raise ValueError(f"Diagnostic run is not open and owned: {run}")
     marker.update(status=status, completed_at=time.time())
     _write_marker(marker_path, marker)
 
 
-def _owned_run(path):
+def _owned_run(path, owner_id):
     if path.is_symlink() or not path.is_dir():
         return None
     marker = _read_marker(path / RUN_MARKER)
-    if not marker or marker.get("owner") != DIAGNOSTIC_OWNER:
+    if not marker or marker.get("owner") != owner_id:
         return None
     process_state = _process_state(marker.get("runner"))
     if marker.get("status") == "open" and process_state in ("dead", "mismatch"):
@@ -164,16 +163,16 @@ def _owned_run(path):
     return marker.get("completed_at", float("inf")), total, closed
 
 
-def prune_diagnostics(cache_path):
+def prune_diagnostics(cache_path, owner_id):
     cache = _reject_symlink(cache_path)
     if _read_marker(cache / CACHE_MARKER) != {
-            "owner": DIAGNOSTIC_OWNER, "version": 1}:
+            "owner": owner_id, "version": 1}:
         raise ValueError(f"Diagnostic cache is not owned by this plugin: {cache}")
     runs = []
     count = 0
     total = 0
     for path in cache.iterdir():
-        owned = _owned_run(path)
+        owned = _owned_run(path, owner_id)
         if owned is not None:
             completed_at, size, closed = owned
             count += 1

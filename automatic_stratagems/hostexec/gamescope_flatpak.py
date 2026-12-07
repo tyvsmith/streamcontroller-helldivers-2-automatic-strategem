@@ -101,7 +101,7 @@ def _write_record(path, value):
     fsync_directory(Path(path).parent)
 
 
-def _read_record(path):
+def _read_record(path, owner_id):
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     try:
         metadata = os.fstat(descriptor)
@@ -117,7 +117,7 @@ def _read_record(path):
             'output_dev', 'output_ino', 'uid', 'mode'}
     if (not isinstance(result, dict) or set(result) != keys or
             result.get('version') != 1 or
-            result.get('owner') != 'net_ty_helldivers_2_companion' or
+            result.get('owner') != owner_id or
             any(type(result.get(name)) is not int or result[name] < 0
                 for name in ('cache_dev', 'cache_ino', 'directory_dev',
                              'directory_ino', 'output_dev', 'output_ino',
@@ -219,7 +219,7 @@ def _remove_recorded_directory(record, job):
             'Gamescope cleanup output directory is unsafe.')
     if not record.exists():
         return
-    value, record_identity = _read_record(record)
+    value, record_identity = _read_record(record, job.owner_id)
     if value['job_nonce'] != job.nonce or value['uid'] != os.getuid():
         raise FlatpakGamescopeError('Gamescope cleanup ownership changed.')
     if (output_parent.st_dev, output_parent.st_ino) != (
@@ -281,7 +281,7 @@ def capture_on_host(target, output, *, deadline, job, proc_root=Path('/proc')):
     directory_stat = directory.stat()
     try:
         _write_record(output.parent / RECORD_NAME, {
-            'version': 1, 'owner': 'net_ty_helldivers_2_companion',
+            'version': 1, 'owner': job.owner_id,
             'job_nonce': job.nonce, 'cache': str(cache),
             'cache_dev': target.cache_dev, 'cache_ino': target.cache_ino,
             'directory': str(directory), 'directory_dev': directory_stat.st_dev,
@@ -326,9 +326,9 @@ def capture_on_host(target, output, *, deadline, job, proc_root=Path('/proc')):
 
 
 def _job_from_args(values):
-    if len(values) != 3:
+    if len(values) != 4:
         raise FlatpakGamescopeError('Invalid host job arguments.')
-    return HostJob(Path(values[0]), values[1], int(values[2]))
+    return HostJob(Path(values[0]), values[1], int(values[2]), values[3])
 
 
 def main(argv=None):

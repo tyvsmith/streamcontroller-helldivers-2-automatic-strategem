@@ -13,6 +13,7 @@ from automatic_stratagems import hostexec
 from automatic_stratagems.scanner.capture import gamescope as sandbox_gamescope
 from automatic_stratagems.shared.gamescope_target import (
     FlatpakGamescopeTarget, GAMESCOPECTL_PATH)
+from automatic_stratagems.tests.package_loader import PACKAGE
 
 
 def _host_environment():
@@ -83,7 +84,7 @@ class HostexecScriptTests(unittest.TestCase):
                 host_cache=str(cache), sandbox_cache='/steam/cache',
                 cache_dev=metadata.st_dev, cache_ino=metadata.st_ino,
                 gamescopectl=GAMESCOPECTL_PATH)
-            with hc.create_host_job(base=root / 'jobs', hard_timeout=3) as job:
+            with hc.create_host_job(base=root / 'jobs', hard_timeout=3, owner_id=PACKAGE) as job:
                 output = job.path / 'gamescope-test' / 'capture.png'
                 output.parent.mkdir(mode=0o700)
                 with patch.dict(os.environ, hc.host_job_environment(job)), \

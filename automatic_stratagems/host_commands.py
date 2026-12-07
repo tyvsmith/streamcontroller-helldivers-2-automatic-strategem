@@ -15,8 +15,9 @@ import time
 import uuid
 
 from .shared.host_job import (
-    HostCommandError, HostJob, OWNER, REGISTRY_FILE, STATE_LIMIT, VERSION,
+    HostCommandError, HostJob, REGISTRY_FILE, STATE_LIMIT, VERSION,
     _read_json, _registry_value, _validate_job)
+from .shared.identity import validate_owner
 from .shared.fs import fsync_directory, write_all
 
 
@@ -67,9 +68,9 @@ def _uptime_ticks():
         raise HostCommandError("Kernel uptime is unavailable") from error
 
 
-def _cache_root():
+def _cache_root(owner_id):
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return cache / "net_ty_helldivers_2_companion" / "host-jobs"
+    return cache / validate_owner(owner_id) / "host-jobs"
 
 
 def _atomic_json(path, value, *, create=False):
@@ -102,20 +103,22 @@ def _atomic_json(path, value, *, create=False):
 
 
 @contextmanager
-def create_host_job(*, base=None, hard_timeout=120):
-    base = _cache_root() if base is None else Path(base)
+def create_host_job(*, owner_id, base=None, hard_timeout=120):
+    validate_owner(owner_id)
+    base = _cache_root(owner_id) if base is None else Path(base)
     base.mkdir(parents=True, exist_ok=True)
     timeout_ticks = max(0, math.ceil(float(hard_timeout) * 100))
     hard_deadline = _uptime_ticks() + timeout_ticks
     nonce = uuid.uuid4().hex
     path = base / f"scan-{nonce}"
     path.mkdir(mode=0o700)
-    job = HostJob(path=path, nonce=nonce, hard_deadline=hard_deadline)
+    job = HostJob(path=path, nonce=nonce, hard_deadline=hard_deadline, owner_id=owner_id)
     _atomic_json(path / REGISTRY_FILE, _registry_value(job), create=True)
     try:
         yield job
     finally:
         wait_host_job(job)
+        _validate_job(job)
         if os.path.lexists(path / RETAIN_FILE):
             logging.getLogger(__name__).warning(
                 "Capture cleanup records retained at %s", path)
@@ -125,7 +128,7 @@ def create_host_job(*, base=None, hard_timeout=120):
 
 def host_job_environment(job):
     _validate_job(job)
-    return {JOB_DIRECTORY_ENV: str(job.path), JOB_NONCE_ENV: job.nonce,
+    return {"HD2_OWNER_ID": job.owner_id, JOB_DIRECTORY_ENV: str(job.path), JOB_NONCE_ENV: job.nonce,
             JOB_DEADLINE_ENV: repr(job.hard_deadline)}
 
 
@@ -140,11 +143,12 @@ def shared_host_directory(prefix="capture-", *, retain_on_error=False):
     job = _job_from_environment()
     path = job.path / f"{prefix}{uuid.uuid4().hex}"
     path.mkdir(mode=0o700)
+    identity = path.lstat()
+    marker = job.path / RETAIN_FILE
+    record = {"owner": job.owner_id, "job_nonce": job.nonce, "directory": path.name}
     retain = False
     if retain_on_error:
-        _atomic_json(job.path / RETAIN_FILE, {
-            "owner": OWNER, "job_nonce": job.nonce,
-            "directory": path.name})
+        _atomic_json(marker, record, create=True)
     try:
         yield path
     except (HostCleanupUnconfirmed, HostArtifactCleanupError):
@@ -153,16 +157,31 @@ def shared_host_directory(prefix="capture-", *, retain_on_error=False):
         raise
     finally:
         if not retain:
+            _validate_job(job)
+            try:
+                current = path.lstat()
+                if (not os.path.samestat(identity, current) or
+                        current.st_uid != os.getuid() or stat.S_IMODE(current.st_mode) != 0o700):
+                    raise HostArtifactCleanupError("Capture directory identity changed")
+                if retain_on_error and _read_json(marker) != record:
+                    raise HostArtifactCleanupError("Capture retention marker identity changed")
+            except (HostCommandError, OSError, ValueError):
+                # Keep the parent from deleting an unconfirmed capture after this child exits.
+                try:
+                    _atomic_json(marker, record, create=True)
+                except FileExistsError:
+                    pass
+                raise
             shutil.rmtree(path)
             if retain_on_error:
-                (job.path / RETAIN_FILE).unlink()
+                marker.unlink()
 
 
 def _job_from_environment(environ=None):
     environ = os.environ if environ is None else environ
     try:
         job = HostJob(Path(environ[JOB_DIRECTORY_ENV]), environ[JOB_NONCE_ENV],
-                      int(environ[JOB_DEADLINE_ENV]))
+                      int(environ[JOB_DEADLINE_ENV]), environ["HD2_OWNER_ID"])
     except (KeyError, TypeError, ValueError) as error:
         raise HostCommandError("Host command job environment is unavailable") from error
     _validate_job(job)
@@ -186,10 +205,10 @@ def reserve_operation(job, command, operation):
     digest = hashlib.sha256(b"\0".join(part.encode() for part in command)).hexdigest()
     try:
         _atomic_json(staging / INTENT_FILE, {
-            "version": VERSION, "owner": OWNER, "job_nonce": job.nonce,
+            "version": VERSION, "owner": job.owner_id, "job_nonce": job.nonce,
             "operation_nonce": nonce, "operation": operation,
             "argv_sha256": digest, "hard_deadline": job.hard_deadline,
-        }, create=True)
+        })
         os.replace(staging, path)
         fsync_directory(job.path)
     except BaseException:
@@ -199,7 +218,7 @@ def reserve_operation(job, command, operation):
 
 
 def write_state(operation, filename, values):
-    value = {"version": VERSION, "owner": OWNER,
+    value = {"version": VERSION, "owner": operation.job.owner_id,
              "job_nonce": operation.job.nonce,
              "operation_nonce": operation.nonce, **values}
     _atomic_json(operation.path / filename, value)
@@ -215,7 +234,8 @@ operation_dir=$1
 job_nonce=$2
 operation_nonce=$3
 hard_deadline=$4
-shift 4
+owner=$5
+shift 5
 watchdog=0
 status=125
 pgid=0
@@ -245,7 +265,7 @@ cleanup() {
   if [ "$watchdog" -gt 0 ] 2>/dev/null; then kill "$watchdog" 2>/dev/null || :; fi
   uptime_ticks || UPTIME_TICKS=0
   completed=$UPTIME_TICKS
-  body="{\"version\":1,\"owner\":\"net_ty_helldivers_2_companion\",\"job_nonce\":\"$job_nonce\",\"operation_nonce\":\"$operation_nonce\",\"command_status\":$status,\"completed_at\":$completed}"
+  body="{\"version\":1,\"owner\":\"$owner\",\"job_nonce\":\"$job_nonce\",\"operation_nonce\":\"$operation_nonce\",\"command_status\":$status,\"completed_at\":$completed}"
   atomic_state result.json "$body" || status=125
   if [ "$pgid" -gt 0 ] 2>/dev/null; then kill -KILL -- "-$pgid" 2>/dev/null || :; fi
   exit 125
@@ -265,7 +285,7 @@ case "$hard_deadline" in ''|*[!0-9]*) exit 125 ;; esac
 uptime_ticks || exit 125
 now=$UPTIME_TICKS
 if [ "$now" -ge "$hard_deadline" ]; then exit 125; fi
-body="{\"version\":1,\"owner\":\"net_ty_helldivers_2_companion\",\"job_nonce\":\"$job_nonce\",\"operation_nonce\":\"$operation_nonce\",\"guard_pid\":$$,\"guard_start_time\":\"$guard_start\",\"pgid\":$pgid,\"sid\":$sid,\"ready_at\":$now}"
+body="{\"version\":1,\"owner\":\"$owner\",\"job_nonce\":\"$job_nonce\",\"operation_nonce\":\"$operation_nonce\",\"guard_pid\":$$,\"guard_start_time\":\"$guard_start\",\"pgid\":$pgid,\"sid\":$sid,\"ready_at\":$now}"
 atomic_state ready.json "$body" || exit 125
 uptime_ticks || exit 125
 now=$UPTIME_TICKS
@@ -298,7 +318,8 @@ LOCAL_LAUNCHER = r'''
 operation_dir=$1
 job_nonce=$2
 operation_nonce=$3
-shift 3
+owner=$4
+shift 4
 umask 077
 temporary="$operation_dir/.submitted.json.$$"
 IFS= read -r launcher_stat < "/proc/$$/stat" || exit 125
@@ -306,7 +327,7 @@ launcher_fields=${launcher_stat##*) }
 read -r state parent pgid sid tty_nr tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime priority nice threads interval launcher_start ignored <<EOF
 $launcher_fields
 EOF
-body="{\"version\":1,\"owner\":\"net_ty_helldivers_2_companion\",\"job_nonce\":\"$job_nonce\",\"operation_nonce\":\"$operation_nonce\",\"launcher_pid\":$$,\"launcher_start_time\":\"$launcher_start\"}"
+body="{\"version\":1,\"owner\":\"$owner\",\"job_nonce\":\"$job_nonce\",\"operation_nonce\":\"$operation_nonce\",\"launcher_pid\":$$,\"launcher_start_time\":\"$launcher_start\"}"
 ( set -C; printf '%s\n' "$body" > "$temporary" ) || exit 125
 /usr/bin/mv -f -- "$temporary" "$operation_dir/submitted.json" || exit 125
 /usr/bin/sync -d "$operation_dir/submitted.json" "$operation_dir" || exit 125
@@ -343,18 +364,18 @@ def guard_command(command, *, operation):
     job = _job_from_environment()
     item = reserve_operation(job, command, operation)
     argv = ["/usr/bin/sh", "-c", HOST_GUARD, "hd2-host-command",
-            str(item.path), job.nonce, item.nonce, str(job.hard_deadline), *command]
+            str(item.path), job.nonce, item.nonce, str(job.hard_deadline), job.owner_id, *command]
     return argv, item
 
 
 def launcher_command(command, operation):
     return ["/bin/sh", "-c", LOCAL_LAUNCHER, "hd2-host-launcher",
-            str(operation.path), operation.job.nonce, operation.nonce, *command]
+            str(operation.path), operation.job.nonce, operation.nonce, operation.job.owner_id, *command]
 
 
 def _validate_state(operation, filename):
     value = _read_json(operation.path / filename)
-    expected = {"version": VERSION, "owner": OWNER,
+    expected = {"version": VERSION, "owner": operation.job.owner_id,
                 "job_nonce": operation.job.nonce,
                 "operation_nonce": operation.nonce}
     if any(value.get(key) != wanted for key, wanted in expected.items()):
@@ -484,6 +505,16 @@ def wait_operation(operation, *, timeout=None):
         f"Host operation cleanup is unconfirmed: {operation.operation}")
 
 
+def _operation_intent(job, path, nonce):
+    intent = _read_json(path / INTENT_FILE)
+    if (intent.get("owner") != job.owner_id or intent.get("version") != VERSION or
+            intent.get("job_nonce") != job.nonce or
+            intent.get("operation_nonce") != nonce or
+            intent.get("hard_deadline") != job.hard_deadline):
+        raise HostCommandError("Host operation intent identity changed")
+    return intent
+
+
 def _operations(job):
     for path in sorted(job.path.glob("operation-*")):
         metadata = path.lstat()
@@ -491,22 +522,22 @@ def _operations(job):
                 metadata.st_uid != os.getuid() or
                 stat.S_IMODE(metadata.st_mode) != 0o700):
             raise HostCommandError(f"Unsafe host operation path: {path}")
-        intent = _read_json(path / INTENT_FILE)
         nonce = path.name.removeprefix("operation-")
-        if (intent.get("owner") != OWNER or intent.get("version") != VERSION or
-                intent.get("job_nonce") != job.nonce or
-                intent.get("operation_nonce") != nonce):
-            raise HostCommandError("Host operation intent identity changed")
+        intent = _operation_intent(job, path, nonce)
         yield HostOperation(job, path, nonce, intent.get("operation", "unknown"))
 
 
 def _remove_staging(job):
-    for path in sorted(job.path.glob(".operation-stage-*")):
+    paths = sorted(job.path.glob(".operation-stage-*"))
+    for path in paths:
         metadata = path.lstat()
         if (not stat.S_ISDIR(metadata.st_mode) or path.is_symlink() or
                 metadata.st_uid != os.getuid() or
                 stat.S_IMODE(metadata.st_mode) != 0o700):
             raise HostCommandError(f"Unsafe staged host operation: {path}")
+        if os.path.lexists(path / INTENT_FILE):
+            _operation_intent(job, path, path.name.removeprefix(".operation-stage-"))
+    for path in paths:
         shutil.rmtree(path)
     fsync_directory(job.path)
 
@@ -516,7 +547,6 @@ def wait_host_job(job):
     while True:
         try:
             _validate_job(job)
-            _remove_staging(job)
             operations = list(_operations(job))
             break
         except (OSError, ValueError, json.JSONDecodeError, HostCommandError):
@@ -541,3 +571,7 @@ def wait_host_job(job):
                         "Waiting for confirmed cleanup of host operation %s",
                         operation.operation)
                     warned = now
+    # Staged reservations have never launched work. Leave unverifiable artifacts
+    # for recovery after all published operations have stopped.
+    _validate_job(job)
+    _remove_staging(job)

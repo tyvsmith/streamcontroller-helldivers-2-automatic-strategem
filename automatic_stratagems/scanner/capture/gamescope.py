@@ -56,7 +56,7 @@ def capture_into_shared_path(target, output, *, timeout, deadline,
     job = _job_from_environment()
     if deadline is None:
         deadline = time.monotonic() + timeout
-    job_args = [str(job.path), job.nonce, str(job.hard_deadline)]
+    job_args = [str(job.path), job.nonce, str(job.hard_deadline), job.owner_id]
     script = str(hostexec.script('gamescope_flatpak.py'))
     capture = ['/usr/bin/python3', script, '--capture',
                json.dumps(target.to_dict(), separators=(',', ':')), str(output),

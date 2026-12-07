@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from automatic_stratagems import host_commands as hc
 from automatic_stratagems.tests.process_support import process_is_live
+from automatic_stratagems.tests.package_loader import PACKAGE
 
 
 class HostCommandTests(unittest.TestCase):
@@ -24,7 +25,7 @@ class HostCommandTests(unittest.TestCase):
 
     def test_parent_job_is_private_and_exported_to_child(self):
         with tempfile.TemporaryDirectory() as base:
-            with hc.create_host_job(base=Path(base), hard_timeout=3) as job:
+            with hc.create_host_job(base=Path(base), hard_timeout=3, owner_id=PACKAGE) as job:
                 self.assertTrue(stat.S_ISDIR(job.path.lstat().st_mode))
                 self.assertEqual(stat.S_IMODE(job.path.stat().st_mode), 0o700)
                 child = hc.host_job_environment(job)
@@ -35,7 +36,7 @@ class HostCommandTests(unittest.TestCase):
     def test_failed_artifact_cleanup_preserves_record_after_job_exits(self):
         with tempfile.TemporaryDirectory() as base:
             with self.assertRaises(hc.HostArtifactCleanupError):
-                with hc.create_host_job(base=Path(base), hard_timeout=3) as job, \
+                with hc.create_host_job(base=Path(base), hard_timeout=3, owner_id=PACKAGE) as job, \
                      patch.dict(os.environ, hc.host_job_environment(job)), \
                      hc.shared_host_directory(retain_on_error=True) as directory:
                     record = directory / 'recovery.json'
@@ -54,7 +55,7 @@ with shared_host_directory(retain_on_error=True) as directory:
     os.kill(os.getpid(), signal.SIGKILL)
 """
         with tempfile.TemporaryDirectory() as base:
-            with hc.create_host_job(base=Path(base), hard_timeout=3) as job:
+            with hc.create_host_job(base=Path(base), hard_timeout=3, owner_id=PACKAGE) as job:
                 result = subprocess.run(
                     [sys.executable, '-c', script],
                     env={**os.environ, **hc.host_job_environment(job)},
@@ -68,7 +69,7 @@ with shared_host_directory(retain_on_error=True) as directory:
         from concurrent.futures import CancelledError
         with tempfile.TemporaryDirectory() as base:
             with self.assertRaises(CancelledError):
-                with hc.create_host_job(base=Path(base), hard_timeout=3) as job, \
+                with hc.create_host_job(base=Path(base), hard_timeout=3, owner_id=PACKAGE) as job, \
                      patch.dict(os.environ, hc.host_job_environment(job)), \
                      hc.shared_host_directory(retain_on_error=True) as directory:
                     self.assertEqual(directory.parent, job.path)
@@ -77,7 +78,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_guard_preserves_argv_stdout_and_exit_status(self):
         with tempfile.TemporaryDirectory() as base:
-            with hc.create_host_job(base=Path(base), hard_timeout=3) as job, \
+            with hc.create_host_job(base=Path(base), hard_timeout=3, owner_id=PACKAGE) as job, \
                  patch.dict(os.environ, hc.host_job_environment(job), clear=False):
                 command, operation = hc.guard_command(
                     [sys.executable, '-c',
@@ -94,7 +95,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_guard_preserves_empty_non_executable_arguments(self):
         with tempfile.TemporaryDirectory() as base:
-            with hc.create_host_job(base=Path(base), hard_timeout=3) as job, \
+            with hc.create_host_job(base=Path(base), hard_timeout=3, owner_id=PACKAGE) as job, \
                  patch.dict(os.environ, hc.host_job_environment(job), clear=False):
                 command, operation = hc.guard_command(
                     [sys.executable, '-c', 'import json,sys;print(json.dumps(sys.argv[1:]))',
@@ -111,7 +112,7 @@ with shared_host_directory(retain_on_error=True) as directory:
             root = Path(base)
             empty_path = root / 'empty-path'
             empty_path.mkdir()
-            with hc.create_host_job(base=root, hard_timeout=3) as job, \
+            with hc.create_host_job(base=root, hard_timeout=3, owner_id=PACKAGE) as job, \
                  patch.dict(os.environ, hc.host_job_environment(job), clear=False):
                 command, operation = hc.guard_command(
                     ['/bin/true'], operation='test-fixed-helpers')
@@ -126,7 +127,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_reservation_rejects_empty_executable_and_nul_arguments(self):
         with tempfile.TemporaryDirectory() as base:
-            with hc.create_host_job(base=Path(base), hard_timeout=.1) as job:
+            with hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE) as job:
                 for command in ([''], ['true', 'bad\0value']):
                     with self.subTest(command=command), \
                          self.assertRaisesRegex(hc.HostCommandError, 'argv'):
@@ -145,7 +146,7 @@ with shared_host_directory(retain_on_error=True) as directory:
                       f'[sys.executable,"-c",{descendant!r}],'
                       'stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,'
                       'stderr=subprocess.DEVNULL);time.sleep(.1)')
-            with hc.create_host_job(base=Path(base), hard_timeout=3) as job, \
+            with hc.create_host_job(base=Path(base), hard_timeout=3, owner_id=PACKAGE) as job, \
                  patch.dict(os.environ, hc.host_job_environment(job), clear=False):
                 command, operation = hc.guard_command(
                     [sys.executable, '-c', leader], operation='test-descendant')
@@ -165,7 +166,7 @@ with shared_host_directory(retain_on_error=True) as directory:
                 'signal.signal(signal.SIGTERM,signal.SIG_IGN);'
                 f'pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()));'
                 'time.sleep(30)')
-            with hc.create_host_job(base=Path(base), hard_timeout=4) as job, \
+            with hc.create_host_job(base=Path(base), hard_timeout=4, owner_id=PACKAGE) as job, \
                  patch.dict(os.environ, hc.host_job_environment(job), clear=False):
                 command, operation = hc.guard_command(
                     [sys.executable, '-c', source], operation='test-term')
@@ -212,7 +213,7 @@ with shared_host_directory(retain_on_error=True) as directory:
                 'stderr=subprocess.DEVNULL);'
                 f'pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()));'
                 'time.sleep(30)')
-            manager = hc.create_host_job(base=root, hard_timeout=4)
+            manager = hc.create_host_job(base=root, hard_timeout=4, owner_id=PACKAGE)
             job = manager.__enter__()
             environment = hc.host_job_environment(job)
             operation = None
@@ -261,7 +262,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_invalid_or_incomplete_completion_is_never_confirmed(self):
         with tempfile.TemporaryDirectory() as base:
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.1)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             try:
                 operation = hc.reserve_operation(job, ['true'], 'test-invalid')
@@ -275,7 +276,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_ready_without_active_or_complete_is_unknown(self):
         with tempfile.TemporaryDirectory() as base:
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.1)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             try:
                 operation = hc.reserve_operation(job, ['true'], 'test-ready')
@@ -291,7 +292,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_result_marker_alone_does_not_confirm_live_group_cleanup(self):
         with tempfile.TemporaryDirectory() as base:
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.1)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             operation = hc.reserve_operation(job, ['true'], 'test-live-result')
             hc.write_state(operation, hc.READY_FILE, {
@@ -307,7 +308,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_local_spawn_failure_is_terminal_without_host_work(self):
         with tempfile.TemporaryDirectory() as base:
-            with hc.create_host_job(base=Path(base), hard_timeout=.1) as job:
+            with hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE) as job:
                 operation = hc.reserve_operation(job, ['missing'], 'test-missing')
                 self.assertTrue(hc.mark_not_started(operation))
                 completion = hc.wait_operation(operation, timeout=.1)
@@ -316,7 +317,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_launcher_publishes_submitted_before_exec(self):
         with tempfile.TemporaryDirectory() as base:
-            with hc.create_host_job(base=Path(base), hard_timeout=.1) as job:
+            with hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE) as job:
                 operation = hc.reserve_operation(job, ['missing'], 'test-launcher')
                 command = hc.launcher_command(['/definitely/missing'], operation)
                 result = subprocess.run(command, stderr=subprocess.DEVNULL)
@@ -330,7 +331,7 @@ with shared_host_directory(retain_on_error=True) as directory:
             root = Path(base)
             empty_path = root / 'empty-path'
             empty_path.mkdir()
-            manager = hc.create_host_job(base=root, hard_timeout=.1)
+            manager = hc.create_host_job(base=root, hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             operation = hc.reserve_operation(job, ['/bin/true'], 'test-fixed-launcher')
             try:
@@ -426,7 +427,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_reservation_failure_never_publishes_operation(self):
         with tempfile.TemporaryDirectory() as base:
-            with hc.create_host_job(base=Path(base), hard_timeout=.1) as job, \
+            with hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE) as job, \
                  patch.object(hc, '_atomic_json', side_effect=OSError('write failed')), \
                  self.assertRaisesRegex(OSError, 'write failed'):
                 hc.reserve_operation(job, ['true'], 'failed-reservation')
@@ -435,7 +436,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_parent_removes_interrupted_staging_reservation(self):
         with tempfile.TemporaryDirectory() as base:
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.1)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             staging = job.path / '.operation-stage-interrupted'
             staging.mkdir(mode=0o700)
@@ -445,7 +446,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_parent_reconciles_submitted_operation_only_after_expiry(self):
         with tempfile.TemporaryDirectory() as base:
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.1)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             operation = hc.reserve_operation(job, ['true'], 'test-denied')
             hc.write_state(operation, hc.SUBMITTED_FILE, {
@@ -457,7 +458,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_parent_rechecks_submitted_operation_killed_before_ready(self):
         with tempfile.TemporaryDirectory() as base:
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.1)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             operation = hc.reserve_operation(job, ['true'], 'test-pre-ready-kill')
             hc.write_state(operation, hc.SUBMITTED_FILE, {
@@ -470,7 +471,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_submitted_operation_is_not_completed_before_expiry(self):
         with tempfile.TemporaryDirectory() as base:
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.1)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             operation = hc.reserve_operation(job, ['true'], 'test-host-race')
             hc.write_state(operation, hc.SUBMITTED_FILE, {
@@ -489,7 +490,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_submitted_operation_is_not_completed_on_query_error(self):
         with tempfile.TemporaryDirectory() as base:
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.1)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             operation = hc.reserve_operation(job, ['true'], 'test-query-error')
             hc.write_state(operation, hc.SUBMITTED_FILE, {
@@ -507,7 +508,7 @@ with shared_host_directory(retain_on_error=True) as directory:
     def test_delayed_guard_after_negative_query_cannot_launch_child(self):
         with tempfile.TemporaryDirectory() as base:
             child_marker = Path(base) / 'child-started'
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.05)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.05, owner_id=PACKAGE)
             job = manager.__enter__()
             with patch.dict(os.environ, hc.host_job_environment(job), clear=False):
                 command, operation = hc.guard_command(
@@ -527,7 +528,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_nonce_query_finds_pre_ready_guard_identity(self):
         with tempfile.TemporaryDirectory() as base:
-            with hc.create_host_job(base=Path(base), hard_timeout=3) as job:
+            with hc.create_host_job(base=Path(base), hard_timeout=3, owner_id=PACKAGE) as job:
                 operation = hc.reserve_operation(job, ['true'], 'test-query-live')
                 process = subprocess.Popen(
                     [sys.executable, '-c', 'import time;time.sleep(3)',
@@ -546,7 +547,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_context_waits_through_corrupt_registry_state(self):
         with tempfile.TemporaryDirectory() as base:
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.1)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             (job.path / hc.REGISTRY_FILE).write_text('{}')
             errors = []
@@ -568,7 +569,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_context_waits_through_corrupt_intent_state(self):
         with tempfile.TemporaryDirectory() as base:
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.1)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             operation = hc.reserve_operation(job, ['true'], 'corrupt-intent')
             intent = hc._read_json(operation.path / hc.INTENT_FILE)
@@ -622,7 +623,7 @@ with shared_host_directory(retain_on_error=True) as directory:
 
     def test_context_waits_and_preserves_registry_until_confirmed(self):
         with tempfile.TemporaryDirectory() as base:
-            manager = hc.create_host_job(base=Path(base), hard_timeout=.1)
+            manager = hc.create_host_job(base=Path(base), hard_timeout=.1, owner_id=PACKAGE)
             job = manager.__enter__()
             operation = hc.reserve_operation(job, ['true'], 'never-started')
             hc.write_state(operation, hc.READY_FILE, {

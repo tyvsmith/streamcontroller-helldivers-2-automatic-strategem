@@ -14,6 +14,7 @@ from automatic_stratagems import host_commands as hc
 from automatic_stratagems.hostexec import gamescope_flatpak as gf
 from automatic_stratagems.scanner import capture_backends as cb
 from automatic_stratagems.shared import gamescope_target as hm
+from automatic_stratagems.tests.package_loader import PACKAGE
 
 
 class CaptureBackendsTests(unittest.TestCase):
@@ -302,7 +303,7 @@ class CaptureBackendsTests(unittest.TestCase):
 
     def test_shared_capture_directory_is_removed(self):
         with tempfile.TemporaryDirectory(prefix='hd2 base with spaces ') as base:
-            with hc.create_host_job(base=Path(base), hard_timeout=3) as job, \
+            with hc.create_host_job(base=Path(base), hard_timeout=3, owner_id=PACKAGE) as job, \
                  patch.dict(os.environ, {
                      'FLATPAK_ID': 'com.core447.StreamController',
                      **hc.host_job_environment(job)}, clear=False), \
@@ -352,7 +353,7 @@ class CaptureBackendsTests(unittest.TestCase):
             return b''
 
         with tempfile.TemporaryDirectory() as base:
-            with hc.create_host_job(base=Path(base), hard_timeout=5) as job, \
+            with hc.create_host_job(base=Path(base), hard_timeout=5, owner_id=PACKAGE) as job, \
                  patch.dict(os.environ, hc.host_job_environment(job)), \
                  patch('automatic_stratagems.scanner.capture.command.run_command',
                        side_effect=command):
@@ -387,7 +388,7 @@ class CaptureBackendsTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as base:
             with self.assertRaises(hc.HostArtifactCleanupError):
-                with hc.create_host_job(base=Path(base), hard_timeout=5) as job, \
+                with hc.create_host_job(base=Path(base), hard_timeout=5, owner_id=PACKAGE) as job, \
                      patch.dict(os.environ, hc.host_job_environment(job)), \
                      patch('automatic_stratagems.scanner.capture.command.run_command',
                            side_effect=command), \

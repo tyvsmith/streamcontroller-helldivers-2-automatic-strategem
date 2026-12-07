@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from automatic_stratagems.temporary_scan_page import TemporaryScanPages
+from automatic_stratagems.tests.package_loader import PACKAGE
 
 
 class PageManager:
@@ -53,7 +54,7 @@ class TemporaryPageTests(unittest.TestCase):
         self.source.write_text('{"keys": {}}')
         self.deck = Deck(self.source)
         self.manager = PageManager()
-        self.pages = TemporaryScanPages(self.root / 'temporary-pages', self.manager)
+        self.pages = TemporaryScanPages(self.root / 'temporary-pages', self.manager, owner_id=PACKAGE)
         self.address = dict(input_type='keys', identifier='4x0', state=0, index=0)
 
     def create(self, address=None):
@@ -263,7 +264,7 @@ class TemporaryPageTests(unittest.TestCase):
     def test_restart_registers_owned_page_and_back_still_works(self):
         path = self.create()
         manager = PageManager()
-        pages = TemporaryScanPages(self.pages.directory, manager)
+        pages = TemporaryScanPages(self.pages.directory, manager, owner_id=PACKAGE)
         self.assertIn(path, manager.custom_pages)
         pages.show(self.deck, path)
         pages.back(self.deck, path)
@@ -280,7 +281,7 @@ class TemporaryPageTests(unittest.TestCase):
         self.assertEqual(self.pages.find(
             self.deck, str(self.source), 'HD2', other), second)
 
-        restarted = TemporaryScanPages(self.pages.directory, PageManager())
+        restarted = TemporaryScanPages(self.pages.directory, PageManager(), owner_id=PACKAGE)
         self.assertEqual(restarted.find(
             self.deck, str(self.source), 'HD2', self.address), first)
         self.assertEqual(restarted.find(
@@ -293,7 +294,7 @@ class TemporaryPageTests(unittest.TestCase):
         data['hd2_temporary_scan'].pop('source_action')
         Path(path).write_text(json.dumps(data))
 
-        restarted = TemporaryScanPages(self.pages.directory, PageManager())
+        restarted = TemporaryScanPages(self.pages.directory, PageManager(), owner_id=PACKAGE)
 
         self.assertTrue(Path(path).exists())
         self.assertIsNone(restarted.find(
@@ -450,7 +451,7 @@ class TemporaryPageTests(unittest.TestCase):
 
     def test_plugin_owner_tracks_registration_and_release(self):
         owner = SimpleNamespace(registered_pages=[], register_page=Mock())
-        pages = TemporaryScanPages(self.root / 'owned-pages', self.manager, owner=owner)
+        pages = TemporaryScanPages(self.root / 'owned-pages', self.manager, owner=owner, owner_id=PACKAGE)
         path = pages.create(
             self.deck, str(self.source), 'HD2', 'steam', self.address)
         owner.register_page.assert_called_once_with(path)
