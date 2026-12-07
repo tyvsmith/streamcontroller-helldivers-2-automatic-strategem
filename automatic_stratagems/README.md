@@ -138,16 +138,16 @@ Helpers each source needs:
 
 ### Plugin settings
 
-All in **Settings → Plugins → HELLDIVERS 2**:
+Open **Settings → Plugins** and select the companion or embedded HELLDIVERS 2 plugin.
 
 ![Automatic stratagem and screenshot capture settings](docs/images/screenshot-capture-settings.png)
 
 - **Enable automatic stratagems (embedded only):** the feature switch, off by default. Every
   other automatic setting sits in the section below it and is unavailable
   while the switch is off
-- **Automatic stratagem settings** (collapsed): its subtitle shows the scanner
+- **Automatic stratagem settings** (embedded): its subtitle shows the scanner
   setup status. It opens itself when setup needs action; once the runtime is
-  verified it stays open or closed as you leave it. Inside:
+  verified it stays open or closed as you leave it. The companion shows these controls directly.
   - **Scanner setup:** the last preparation result, with **Run setup** when
     the runtime is not prepared or the last attempt failed
   - **Scan workers:** recognition parallelism, 1–32, default 2. Lower it on
@@ -274,7 +274,7 @@ Nothing is installed while the feature is off.
   interpreter and installs the pinned `automatic_stratagems/requirements.txt`
   into it. This environment belongs to the feature and is rebuilt whenever it
   cannot be verified. The repository's root `.venv` is a separate developer
-  environment for the asset updater and tests
+  environment for development and tests
 
 When preparation runs:
 
@@ -283,8 +283,8 @@ When preparation runs:
   plugin directory, so the runtime is rebuilt then
 - from the settings switch and **Run setup**, which records the outcome in
   ignored `automatic_stratagems/runtime/setup-status.json`. The **Scanner
-  setup** row reads only that record, so it offers **Run setup** while the
-  feature is on and the record is missing, failed, or unrecognized, and hides
+  setup** row also displays a failure when the record cannot be written. It offers **Run setup** while the
+  feature is enabled and the record is missing, failed, or unrecognized, and hides
   it once the runtime is verified or while preparation runs
 - from a scan whose setup check fails for any reason, including a missing
   capture command. The scan prepares the runtime instead of scanning and asks
