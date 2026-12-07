@@ -1,4 +1,6 @@
 import json
+import os
+import importlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -8,11 +10,11 @@ from types import SimpleNamespace
 import unittest
 import zipfile
 
-from companion.core import (UPSTREAM_ID, PLUGIN_ID, CompatibilityError, read_catalog,
-                            resolve_upstream, make_page, write_page, write_starter)
+from core import (UPSTREAM_ID, PLUGIN_ID, CompatibilityError, read_catalog,
+                            make_page, write_page, write_starter)
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM = ROOT.parent
+UPSTREAM = Path(os.environ['HD2_UPSTREAM']).resolve()
 
 
 class CompanionTests(unittest.TestCase):
@@ -27,16 +29,22 @@ class CompanionTests(unittest.TestCase):
             def get_plugin_by_id(self, plugin_id, include_disabled=True):
                 self.include_disabled = include_disabled
                 return self.plugin
+        from automatic_stratagems.tests.package_loader import plugin_module
+        module = importlib.import_module(plugin_module('plugin_adapters.companion'))
         manager = Manager()
-        with self.assertRaisesRegex(CompatibilityError, 'missing or could not load'):
-            resolve_upstream(manager)
+        adapter = module.CompanionHost(None, manager, {})
+        with self.assertRaisesRegex(module.FeatureUnavailable, 'required'):
+            adapter.refresh_resources()
         self.assertFalse(manager.include_disabled)
         entries = read_catalog(UPSTREAM)
-        manager.plugin = SimpleNamespace(PATH=UPSTREAM, action_holders={f'{UPSTREAM_ID}::{key}': object() for key in entries})
-        self.assertEqual(resolve_upstream(manager)[1], entries)
+        manager.plugin = SimpleNamespace(PATH=UPSTREAM, registered=True, lm={}, get_show_labels=lambda: True,
+            stratagems={key: e['sequence'] for key, e in entries.items()},
+            action_holders={f'{UPSTREAM_ID}::{key}': SimpleNamespace(
+                action_core=SimpleNamespace(on_key_down=lambda action: None)) for key in entries})
+        self.assertEqual(set(adapter.refresh_resources().stratagems), set(entries))
         manager.plugin.action_holders.clear()
-        with self.assertRaisesRegex(CompatibilityError, 'Restart'):
-            resolve_upstream(manager)
+        with self.assertRaisesRegex(module.FeatureUnavailable, 'Restart'):
+            adapter.refresh_resources()
 
     def test_runtime_catalog_change_and_incompatible_schema(self):
         with tempfile.TemporaryDirectory() as directory:

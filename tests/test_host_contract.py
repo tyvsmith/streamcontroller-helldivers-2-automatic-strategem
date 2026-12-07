@@ -26,7 +26,7 @@ class HostContractTests(unittest.TestCase):
         self.assertNotEqual(resources.root, companion.plugin_root)
         for config in (companion, embedded):
             self.assertEqual(config.state_root, Path('/data') / config.owner_id / 'scan-state')
-            self.assertEqual(config.cache_root.parts[-2:], (config.owner_id, 'recognition'))
+            self.assertEqual(config.cache_root.name, config.owner_id)
         with self.assertRaises(FrozenInstanceError):
             companion.mode = 'embedded'
 

@@ -23,7 +23,7 @@ class FeatureConfig:
         if not cache.is_absolute():
             cache = Path.home() / '.cache'
         return cls(owner_id, Path(plugin_root), Path(data_root) / owner_id / 'scan-state',
-                   cache / owner_id / 'recognition', mode)
+                   cache / owner_id, mode)
 
 
 class Locale(Protocol):

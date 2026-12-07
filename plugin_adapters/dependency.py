@@ -1,5 +1,5 @@
 """Install through StreamController, then validate the loaded upstream contract."""
-from .core import CompatibilityError, UPSTREAM_ID, resolve_upstream
+from .catalog import CompatibilityError, UPSTREAM_ID
 
 
 class InstallationUnavailable(CompatibilityError):
@@ -17,7 +17,9 @@ async def install_upstream(store, manager):
         if result == 404:
             raise CompatibilityError('HELLDIVERS 2 download failed (404). Refresh the Store catalog, then retry installation.')
         # The Store returns None on success. Its return value is not proof of installation.
-        resolve_upstream(manager)
+        active = manager.get_plugin_by_id(UPSTREAM_ID, include_disabled=False)
+        if active is None or not active.registered:
+            raise CompatibilityError('HELLDIVERS 2 did not load. Check the Store, restart, then Retry.')
     except CompatibilityError:
         raise
     except Exception as error:

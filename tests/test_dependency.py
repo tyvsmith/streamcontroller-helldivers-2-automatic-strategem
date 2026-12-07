@@ -1,20 +1,21 @@
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock
 
-from companion.dependency import install_upstream, InstallationUnavailable
-from companion.core import CompatibilityError, UPSTREAM_ID
+from plugin_adapters.dependency import install_upstream, InstallationUnavailable
+from plugin_adapters.catalog import CompatibilityError, UPSTREAM_ID
 
 
 class DependencyTests(unittest.IsolatedAsyncioTestCase):
     async def test_success_checks_registry_despite_none_return(self):
         store = SimpleNamespace(get_plugin_for_id=AsyncMock(return_value=object()),
                                 install_plugin=AsyncMock(return_value=None))
-        with patch('companion.dependency.resolve_upstream', return_value=('plugin', {})) as check:
-            await install_upstream(store, 'manager')
+        manager = Mock()
+        manager.get_plugin_by_id.return_value = SimpleNamespace(registered=True)
+        await install_upstream(store, manager)
         store.get_plugin_for_id.assert_awaited_once_with(UPSTREAM_ID)
         store.install_plugin.assert_awaited_once()
-        check.assert_called_once_with('manager')
+        manager.get_plugin_by_id.assert_called_once_with(UPSTREAM_ID, include_disabled=False)
 
     async def test_backend_missing_uses_notification_fallback(self):
         with self.assertRaises(InstallationUnavailable):
@@ -38,6 +39,7 @@ class DependencyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unloaded_or_incompatible_install_is_not_success(self):
         store = SimpleNamespace(get_plugin_for_id=AsyncMock(return_value=object()), install_plugin=AsyncMock(return_value=None))
-        with patch('companion.dependency.resolve_upstream', side_effect=CompatibilityError('disabled')):
-            with self.assertRaisesRegex(CompatibilityError, 'disabled'):
-                await install_upstream(store, None)
+        manager = Mock()
+        manager.get_plugin_by_id.return_value = None
+        with self.assertRaisesRegex(CompatibilityError, 'did not load'):
+            await install_upstream(store, manager)

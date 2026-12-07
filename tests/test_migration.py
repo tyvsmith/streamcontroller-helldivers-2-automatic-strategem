@@ -40,7 +40,7 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(migration.migrate(root, True), [])
 
     def test_generated_pages_and_state_follow_remapped_contexts(self):
-        from companion.automatic_stratagems.scan_state import ScanStateStore
+        from automatic_stratagems.scan_state import ScanStateStore
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             old_dir = root / migration.UPSTREAM / 'temporary-pages'

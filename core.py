@@ -1,55 +1,14 @@
-"""Runtime upstream contract and portable page generation."""
+"""Portable saved-HUD and starter page export."""
 import json
 from pathlib import Path
-import re
 import zipfile
 
-UPSTREAM_ID = 'net_jslay_helldivers_2'
+if __package__:
+    from .plugin_adapters.catalog import CompatibilityError, read_catalog, UPSTREAM_ID
+else:
+    from plugin_adapters.catalog import CompatibilityError, read_catalog, UPSTREAM_ID
+
 PLUGIN_ID = 'net_ty_helldivers_2_companion'
-
-
-class CompatibilityError(ValueError):
-    pass
-
-
-def read_catalog(root):
-    root = Path(root)
-    try:
-        manifest = json.loads((root / 'manifest.json').read_text())
-        if not isinstance(manifest, dict) or manifest.get('id') != UPSTREAM_ID:
-            raise ValueError('wrong plugin ID')
-        sequences = json.loads((root / 'assets/data/stratagems.json').read_text())
-        names = json.loads((root / 'locales/en_US.json').read_text())
-        if not isinstance(names, dict):
-            raise ValueError('invalid name catalog')
-        if not isinstance(sequences, dict) or not sequences:
-            raise ValueError('empty or invalid catalog')
-        entries = {}
-        for key, sequence in sequences.items():
-            if not re.fullmatch(r'[A-Za-z0-9_]+', key):
-                raise ValueError('invalid catalog key')
-            name = names[f'actions.{key}.name']
-            if (not isinstance(name, str) or not isinstance(sequence, list) or not sequence
-                    or any(direction not in ('UP', 'DOWN', 'LEFT', 'RIGHT') for direction in sequence)):
-                raise ValueError(f'invalid entry: {key}')
-            icon = root / 'assets/icons' / f'{key}.png'
-            if not icon.is_file():
-                raise ValueError(f'missing icon: {key}')
-            entries[key] = {'name': name, 'sequence': sequence, 'icon': str(icon)}
-        return entries
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        raise CompatibilityError(f'Install or update HELLDIVERS 2 in the Store, restart StreamController, then Retry. {error}') from error
-
-
-def resolve_upstream(manager):
-    plugin = manager.get_plugin_by_id(UPSTREAM_ID, include_disabled=False)
-    if plugin is None or not getattr(plugin, 'registered', True):
-        raise CompatibilityError('HELLDIVERS 2 is missing or could not load. Click Install HELLDIVERS 2. If already installed, restart StreamController, then Retry.')
-    entries = read_catalog(plugin.PATH)
-    missing = [key for key in entries if f'{UPSTREAM_ID}::{key}' not in plugin.action_holders]
-    if missing:
-        raise CompatibilityError('Upstream actions do not match its catalog. Restart StreamController after updating HELLDIVERS 2, then Retry.')
-    return plugin, entries
 
 
 def button(action_id):
