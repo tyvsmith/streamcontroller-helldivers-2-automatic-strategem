@@ -5,7 +5,15 @@
 - used disposable data directories, disabled hardware discovery and removed device access with `--nodevice=all`
 - launched GTK with the installed application's initialization and main loop on a private D-Bus session
 
-## Installed ZIPs
+## Delivered archives
+
+The [release verification report](../VERIFICATION.md) identifies the delivered
+ZIP hashes. The final private-bus GUI, restart, registration, label, Back,
+cleanup and seven-ID fixture checks ran again from those ZIPs. Their plugin
+runtime files match the earlier host-tested package. The later archive changes
+cover documentation, repository metadata and developer verification tools.
+
+## Earlier host-tested ZIPs
 
 | Archive | Files | Bytes | SHA-256 |
 | --- | ---: | ---: | --- |
