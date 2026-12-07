@@ -36,6 +36,7 @@ class SandboxStagingTests(unittest.TestCase):
         tracked = root / "automatic_stratagems/scanner.py"
         tracked.parent.mkdir(parents=True)
         tracked.write_text("committed\n")
+        (root / "manifest.json").write_text(json.dumps({"id": "net_ty_helldivers_2_companion"}))
         if track_harness:
             for relative in REQUIRED:
                 path = root / relative
@@ -93,6 +94,29 @@ class SandboxStagingTests(unittest.TestCase):
                 committed = git(source, "show", f"{commit}:{entry['path']}")
                 self.assertEqual(
                     (destination / entry["path"]).read_bytes(), committed)
+
+
+    def test_stage_source_uses_package_identity(self):
+        tool = runpy.run_path(str(TOOL))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source"
+            source.mkdir()
+            self.repository(source)
+            owner = "net_jslay_helldivers_2"
+            (source / "manifest.json").write_text(json.dumps({"id": owner}))
+            git(source, "commit", "-qam", "embedded identity")
+            with self.assertRaisesRegex(ValueError, owner):
+                tool["_stage_source"](source, root / "wrong")
+            tool["_stage_source"](source, root / owner)
+
+    def test_sandbox_forwards_isolated_catalog_owner_and_cache(self):
+        tool = runpy.run_path(str(TOOL))
+        environment = {"HD2_UPSTREAM": "/run-test/catalog", "HD2_OWNER_ID": "owner",
+                       "XDG_CACHE_HOME": "/run-test/cache", "HD2_EXTENDED_UPSTREAM": "/run-test/catalog"}
+        command = tool["_flatpak_command"](Path("/run-test/owner"), [], environment)
+        for key, value in environment.items():
+            self.assertIn(f"--env={key}={value}", command)
 
 
 class SandboxOutputTests(unittest.TestCase):

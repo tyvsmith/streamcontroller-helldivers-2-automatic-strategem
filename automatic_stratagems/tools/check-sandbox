@@ -14,7 +14,6 @@ import time
 
 
 APP_ID = "com.core447.StreamController"
-INSTALLED_BASENAME = "net_ty_helldivers_2_companion"
 ROOT = Path(__file__).resolve().parents[2]
 REQUIRED_HARNESS_FILES = (
     Path("automatic_stratagems/tools/check-sandbox"),
@@ -23,6 +22,7 @@ REQUIRED_HARNESS_FILES = (
 )
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from automatic_stratagems.shared.identity import validate_owner
 from automatic_stratagems.tests import sandbox_support
 
 
@@ -54,13 +54,13 @@ def _git(source, arguments):
     return result.stdout
 
 
-def _source_tree(source):
+def _source_tree(source, paths=()):
     commit = _git(source, ["rev-parse", "--verify", "HEAD^{commit}"]).decode().strip()
     dirty = _git(source, ["status", "--porcelain=v1", "-z", "--untracked-files=no"])
     if dirty:
         raise ValueError("source has tracked changes; commit or restore them before validation")
     records = {}
-    tree = _git(source, ["ls-tree", "-rz", "--full-tree", commit])
+    tree = _git(source, ["ls-tree", "-rz", "--full-tree", commit, "--", *paths])
     for value in tree.split(b"\0"):
         if not value:
             continue
@@ -70,11 +70,6 @@ def _source_tree(source):
         if kind != "blob" or mode not in {"100644", "100755"}:
             raise ValueError(f"tracked source is not a regular file: {path}")
         records[path] = (mode, object_id)
-    missing = [path for path in REQUIRED_HARNESS_FILES if path not in records]
-    if missing:
-        raise ValueError(
-            "required harness files are not tracked in the recorded commit: "
-            + ", ".join(path.as_posix() for path in missing))
     return commit, records
 
 
@@ -94,9 +89,19 @@ def _copy_blob(source, object_id, target):
 
 
 def _stage_source(source, destination):
-    if destination.name != INSTALLED_BASENAME:
-        raise ValueError(f"staged source must be named {INSTALLED_BASENAME}")
     commit, tracked = _source_tree(source)
+    missing = [path for path in REQUIRED_HARNESS_FILES if path not in tracked]
+    if missing:
+        raise ValueError(
+            "required harness files are not tracked in the recorded commit: "
+            + ", ".join(path.as_posix() for path in missing))
+    owner = validate_owner(json.loads(_git(source, ["show", f"{commit}:manifest.json"]))["id"])
+    if destination.name != owner:
+        raise ValueError(f"staged source must be named {owner}")
+    return _stage_files(source, destination, tracked), commit
+
+
+def _stage_files(source, destination, tracked):
     destination.mkdir(parents=True, mode=0o700)
     manifest = []
     for relative in sorted(tracked, key=lambda path: path.as_posix()):
@@ -110,7 +115,7 @@ def _stage_source(source, destination):
             "sha256": _sha256(target),
             "size": target.stat().st_size,
         })
-    return manifest, commit
+    return manifest
 
 
 def _flatpak_environment():
@@ -141,10 +146,11 @@ def _flatpak_command(root, tool_args, environment):
     forwarded = []
     for name, value in environment.items():
         if name.startswith("HD2_SANDBOX_") or name in {
-                "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "WAYLAND_DISPLAY"}:
+                "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "WAYLAND_DISPLAY", "XDG_CACHE_HOME",
+                "HD2_UPSTREAM", "HD2_EXTENDED_UPSTREAM", "HD2_OWNER_ID"}:
             forwarded.append(f"--env={name}={value}")
     return [
-        "flatpak", "run", *forwarded, "--command=/usr/bin/python3", APP_ID,
+        "flatpak", "run", "--nodevice=all", f"--filesystem={root.parent}", *forwarded, "--command=/usr/bin/python3", APP_ID,
         str(root / "automatic_stratagems/tools/check-sandbox"),
         "--inner-root", str(root), *tool_args,
     ]
@@ -354,13 +360,31 @@ def _orchestrate(arguments):
         raise ValueError("--fixture-manifest is required")
     source = arguments.source.resolve()
     work = arguments.work_dir.resolve() / f"run-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
-    installed = work / INSTALLED_BASENAME
+    if arguments.upstream is None:
+        raise ValueError("supply --upstream or HD2_UPSTREAM")
+    upstream = arguments.upstream.resolve(strict=True)
+    owner = validate_owner(json.loads((source / "manifest.json").read_text())["id"])
+    snapshot = work / owner
     results = work / "results"
-    manifest, source_commit = _stage_source(source, installed)
+    manifest, source_commit = _stage_source(source, snapshot)
+    installed = snapshot
+    if arguments.embedded:
+        owner = validate_owner(json.loads((upstream / "manifest.json").read_text())["id"])
+        installed = work / owner
+        subprocess.run([sys.executable, str(source / "tools/build-embedded.py"),
+                        "--upstream", str(upstream), "--output", str(installed)], check=True)
+    catalog = work / "catalog"
+    catalog_commit, tracked = _source_tree(
+        upstream, ("main.py", "manifest.json", "assets/data", "assets/icons", "locales"))
+    if Path("assets/data/stratagems.json") not in tracked:
+        raise ValueError("upstream commit has no stratagem catalog")
+    _stage_files(upstream, catalog, tracked)
     results.mkdir(mode=0o700)
     (results / "source-manifest.json").write_text(json.dumps({
         "source": str(source),
         "git_head": source_commit,
+        "catalog_source": str(upstream),
+        "catalog_head": catalog_commit,
         "files": manifest,
     }, indent=2) + "\n")
 
@@ -386,6 +410,9 @@ def _orchestrate(arguments):
     shutil.copyfile(fixture, staged_fixture)
     environment = {
         **_flatpak_environment(),
+        "HD2_UPSTREAM": str(catalog),
+        "HD2_OWNER_ID": owner,
+        "XDG_CACHE_HOME": str(work / "cache"),
         "XDG_CURRENT_DESKTOP": "Hyprland",
         "XDG_SESSION_TYPE": "wayland",
         "WAYLAND_DISPLAY": "wayland-test-fixture-only",
@@ -397,8 +424,15 @@ def _orchestrate(arguments):
         "HD2_SANDBOX_SCENARIO": "complete",
         "HD2_SANDBOX_EXPECTED_IDS": json.dumps(expected, separators=(",", ":")),
     }
+    environment.pop("HD2_CACHE_ROOT", None)
+    extended = environment.pop("HD2_EXTENDED_UPSTREAM", None)
+    if extended and Path(extended).resolve() == upstream:
+        environment["HD2_EXTENDED_UPSTREAM"] = str(catalog)
     setup = [
-        "flatpak", "run", "--command=/usr/bin/python3", APP_ID,
+        "flatpak", "run", "--nodevice=all", f"--filesystem={work}",
+        f"--filesystem={arguments.artifact_dir.resolve()}:ro",
+        f"--env=XDG_CACHE_HOME={environment['XDG_CACHE_HOME']}",
+        "--command=/usr/bin/python3", APP_ID,
         str(installed / "automatic_stratagems/tools/setup-runtime"),
         "--root", str(installed), "setup", "--artifact-dir",
         str(arguments.artifact_dir.resolve()), "--offline",
@@ -491,11 +525,12 @@ def _orchestrate(arguments):
                 raise RuntimeError("benchmark fixture did not exercise OCR fallback")
 
     if arguments.full_suite:
-        suite_environment = {**environment, "HD2_SANDBOX_LIFECYCLE": "0"}
+        suite_environment = {**environment, "HD2_SANDBOX_LIFECYCLE": "0",
+                            "HD2_OWNER_ID": snapshot.name}
         records["full_suite"] = _run(
             _flatpak_command(installed, [
                 "runtime-exec", "--", "/usr/bin/python3",
-                str(installed / "automatic_stratagems/tools/check"),
+                str(snapshot / "automatic_stratagems/tools/check"),
             ], suite_environment), environment=suite_environment,
             output=results / "full-suite.stdout", timeout=600)
     if arguments.translations:
@@ -529,6 +564,10 @@ def parser():
         default=(Path.home() / ".var/app" / APP_ID / "cache"
                  / "hd2-sandbox-validation"),
     )
+    result.add_argument("--upstream", type=Path, default=os.environ.get("HD2_UPSTREAM"),
+                        help="clean upstream catalog checkout (default: HD2_UPSTREAM)")
+    result.add_argument("--embedded", action="store_true",
+                        help="test the embedded package built against pinned upstream")
     result.add_argument("--artifact-dir", type=Path)
     result.add_argument("--fixture-manifest", type=Path, required=False)
     result.add_argument("--fixture-case", default="wf31myxj.png")
@@ -550,7 +589,7 @@ def main(argv=None):
         if arguments.inner_root is not None:
             return _inner_main(arguments)
         return _orchestrate(arguments)
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
         print(f"check-sandbox: {error}", file=sys.stderr)
         return 1
 

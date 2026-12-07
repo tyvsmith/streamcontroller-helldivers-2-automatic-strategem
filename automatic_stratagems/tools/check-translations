@@ -19,6 +19,9 @@ from automatic_stratagems.scanner.stratagem_detection import (  # noqa: E402
 )
 
 
+from automatic_stratagems.tests.catalog_support import expected_id
+
+
 OFFSETS = (-30, -15, 0, 15, 30)
 FIXTURES = ROOT / 'automatic_stratagems' / 'tests' / 'fixtures'
 DEFAULT_OUTPUT = Path('/tmp/hd2-mission-translation-results.json')
@@ -43,7 +46,7 @@ def run(output):
     entries = catalog()
     cases = []
     for path in files:
-        expected = expected_by_file[path.name]
+        expected = [expected_id(key) for key in expected_by_file[path.name]]
         with Image.open(path) as source:
             panel = source.convert('RGB')
         for offset in OFFSETS:
