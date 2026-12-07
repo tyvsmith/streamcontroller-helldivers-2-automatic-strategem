@@ -7,6 +7,7 @@ import runpy
 import shutil
 import subprocess
 import tarfile
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +16,7 @@ UPSTREAM = 'net_jslay_helldivers_2'
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--data', type=Path, required=True, help='new isolated data directory')
 parser.add_argument('--upstream', type=Path, required=True, help='clean pinned checkout')
+parser.add_argument('--artifacts', type=Path, help='use install ZIPs from build-artifacts.py')
 parser.add_argument('--mode', choices=('companion', 'embedded', 'both', 'missing'), default='companion')
 args = parser.parse_args()
 data = args.data.resolve()
@@ -24,7 +26,10 @@ data.mkdir(exist_ok=False)
 plugins = data / 'plugins'
 plugins.mkdir()
 (data / '.hd2-smoke').touch()
-if args.mode in ('embedded', 'both'):
+if args.mode in ('embedded', 'both') and args.artifacts:
+    with ZipFile(args.artifacts / f'{UPSTREAM}.zip') as bundle:
+        bundle.extractall(plugins)
+elif args.mode in ('embedded', 'both'):
     runpy.run_path(str(ROOT / 'tools/build-embedded.py'))['build'](args.upstream, plugins / UPSTREAM)
 elif args.mode == 'companion':
     raw = subprocess.check_output(['git', '-C', args.upstream, 'archive',
@@ -32,6 +37,10 @@ elif args.mode == 'companion':
     with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
         tar.extractall(plugins / UPSTREAM, filter='data')
 if args.mode in ('companion', 'both', 'missing'):
-    shutil.copytree(ROOT, plugins / COMPANION, ignore=shutil.ignore_patterns(
-        '.git', '.venv', 'runtime', '__pycache__', '*.pyc'))
+    if args.artifacts:
+        with ZipFile(args.artifacts / f'{COMPANION}.zip') as bundle:
+            bundle.extractall(plugins)
+    else:
+        shutil.copytree(ROOT, plugins / COMPANION, ignore=shutil.ignore_patterns(
+            '.git', '.venv', 'runtime', '__pycache__', '*.pyc'))
 print(data)

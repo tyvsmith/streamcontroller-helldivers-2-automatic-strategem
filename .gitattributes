@@ -5,3 +5,6 @@
 /tools/*smoke.py export-ignore
 /tools/build-*.py export-ignore
 /tools/prepare-sandbox.py export-ignore
+/docs export-ignore
+/VERIFICATION.md export-ignore
+/PROPOSAL.md export-ignore

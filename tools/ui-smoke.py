@@ -23,8 +23,6 @@ config = json.loads(settings.read_text()) if settings.exists() else {}
 config.setdefault('dev', {})['n-fake-decks'] = 1
 settings.write_text(json.dumps(config))
 (data / 'pages').mkdir(exist_ok=True)
-source_page = data / 'pages/Virtual Deck Source.json'
-
 source = Path('/app/bin/StreamController')
 sys.path.insert(0, str(source))
 os.chdir(source)
@@ -34,6 +32,10 @@ from gi.repository import GLib
 
 streamcontroller.create_cache_folder()
 streamcontroller.create_global_objects()
+if os.environ.get('HD2_TRY_INTERACTIVE') == '1':
+    streamcontroller.load()
+    raise SystemExit
+source_page = data / 'pages/Virtual Deck Source.json'
 owners = ['net_jslay_helldivers_2', 'net_ty_helldivers_2_companion']
 plugins = [gl.plugin_manager.get_plugin_by_id(owner_id, include_disabled=False)
            for owner_id in owners]
