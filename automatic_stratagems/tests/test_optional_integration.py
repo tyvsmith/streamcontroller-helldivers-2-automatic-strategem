@@ -585,6 +585,20 @@ class OptionalIntegrationTests(unittest.TestCase):
                             is module.create_integration.__globals__['UnavailableAutomaticAction']
                             for action_id in automatic_ids))
 
+    def test_fallback_keeps_dependency_recovery_independent_of_scanner_failure(self):
+        _, plugin = self.import_without_automatic_actions(missing_optional='scan_actions')
+        self.assertTrue(plugin.dependency.upstream_ready)
+        self.assertFalse(plugin.scan_coordinator.enabled)
+        with patch.object(plugin.host, 'refresh_resources',
+                          side_effect=plugin._automatic_integration.resources_changed.__globals__[
+                              'FeatureUnavailable']('Dependency disabled')):
+            plugin.dependency.retry()
+        self.assertIn('Dependency disabled', plugin.dependency.message)
+        self.assertFalse(plugin.dependency.upstream_ready)
+        plugin.dependency.retry()
+        self.assertTrue(plugin.dependency.upstream_ready)
+        self.assertIn('Automatic scanning unavailable', plugin.scan_coordinator.compatibility_error)
+
     def test_feature_fallback_registers_all_stable_actions_directly(self):
         module, plugin = self.import_without_automatic_actions(
             missing_optional='scan_actions')

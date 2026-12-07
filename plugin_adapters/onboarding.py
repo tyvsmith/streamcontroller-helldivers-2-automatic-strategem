@@ -22,6 +22,8 @@ class DependencyControls:
         self.message = 'Checking the required HELLDIVERS 2 plugin.'
 
     def changed(self):
+        if self.installing:
+            return
         coordinator = self.plugin.scan_coordinator
         view = getattr(coordinator, 'resources', None)
         self.upstream_ready = view is not None
@@ -45,10 +47,17 @@ class DependencyControls:
             self.status.set_subtitle(message)
         self.refresh_controls()
 
+    def _dependency_present(self):
+        if UPSTREAM_ID in PluginBase.disabled_plugins or (Path(gl.PLUGIN_DIR) / UPSTREAM_ID).exists():
+            return True
+        try:
+            return gl.plugin_manager.get_plugin_by_id(UPSTREAM_ID, include_disabled=False) is not None
+        except Exception:
+            # Retry reports discovery failures. Installing over an unknown state is unsafe.
+            return True
+
     def refresh_controls(self):
-        present = (UPSTREAM_ID in PluginBase.disabled_plugins or
-                   gl.plugin_manager.get_plugin_by_id(UPSTREAM_ID, include_disabled=False) is not None or
-                   (Path(gl.PLUGIN_DIR) / UPSTREAM_ID).exists())
+        present = self._dependency_present()
         if self.install_button is not None:
             label = ('Installing…' if self.installing else 'Installed' if self.upstream_ready
                      else 'Repair in Store' if present else 'Install HELLDIVERS 2')
@@ -64,14 +73,14 @@ class DependencyControls:
                 pass
 
     def ensure_dependency(self):
-        if self.dependency_checked:
+        if self.dependency_checked or self.plugin._automatic_integration.closed:
             return False
         self.dependency_checked = True
         # Run after plugin discovery, never recursively inside PluginBase construction.
-        if UPSTREAM_ID not in PluginBase.disabled_plugins and gl.plugin_manager.get_plugin_by_id(UPSTREAM_ID, include_disabled=False) is None and not (Path(gl.PLUGIN_DIR) / UPSTREAM_ID).exists():
-            self.install_dependency()
-        else:
+        if self._dependency_present():
             self.retry()
+        else:
+            self.install_dependency()
         return False
 
     def notify_missing(self):
@@ -83,9 +92,13 @@ class DependencyControls:
                 pass  # Settings and the project link remain available without notifications.
 
     def install_dependency(self, *_):
-        if self.installing:
+        if self.installing or self.plugin._automatic_integration.closed:
             return False
-        existing = gl.plugin_manager.get_plugin_by_id(UPSTREAM_ID, include_disabled=False)
+        try:
+            existing = gl.plugin_manager.get_plugin_by_id(UPSTREAM_ID, include_disabled=False)
+        except Exception:
+            self.retry()
+            return False
         if existing is not None or UPSTREAM_ID in PluginBase.disabled_plugins:
             self.retry()
             return False
@@ -114,6 +127,8 @@ class DependencyControls:
 
     def finish_install(self, error, fallback=False):
         self.installing = False
+        if self.plugin._automatic_integration.closed:
+            return False
         if self.install_button is not None:
             self.install_button.set_sensitive(True)
         if error is None:

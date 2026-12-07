@@ -56,6 +56,10 @@ class UnavailableScanCoordinator:
         self.temporary_pages = None
         self.closed = False
 
+    def replace_resources(self, view, error):
+        self.resources = view
+        self.resource_error = error
+
     @property
     def enabled(self):
         return False
@@ -87,7 +91,23 @@ def _register_actions(plugin, config, registrations):
         ))
 
 
-class AutomaticIntegration:
+class ResourceIntegration:
+    def resources_changed(self):
+        """Refresh on the GTK thread after registry changes or dependency recovery."""
+        if self.closed:
+            return
+        try:
+            view = self.host.refresh_resources()
+        except FeatureUnavailable as error:
+            self.coordinator.replace_resources(None, str(error))
+        else:
+            self.coordinator.replace_resources(view, None)
+        notify = getattr(self.plugin, 'automatic_resources_changed', None)
+        if notify is not None:
+            notify()
+
+
+class AutomaticIntegration(ResourceIntegration):
     """Own the optional feature's root-plugin integration."""
 
     def __init__(self, plugin, host):
@@ -236,20 +256,6 @@ class AutomaticIntegration:
             self.enable_row.set_subtitle(self.coordinator.compatibility_error)
             self.enable_row.set_sensitive(False)
 
-    def resources_changed(self):
-        """Refresh on the GTK thread after registry changes or dependency recovery."""
-        if self.closed:
-            return
-        try:
-            view = self.host.refresh_resources()
-        except FeatureUnavailable as error:
-            self.coordinator.replace_resources(None, str(error))
-        else:
-            self.coordinator.replace_resources(view, None)
-        notify = getattr(self.plugin, 'automatic_resources_changed', None)
-        if notify is not None:
-            notify()
-
     def settings_rows(self):
         return settings_rows.build_settings_rows(self)
 
@@ -349,10 +355,11 @@ class AutomaticIntegration:
         self.chooser_handler = None
 
 
-class UnavailableAutomaticIntegration:
+class UnavailableAutomaticIntegration(ResourceIntegration):
     def __init__(self, plugin, host, error):
         self.plugin = plugin
         self.host = host
+        self.closed = False
         self.coordinator = UnavailableScanCoordinator(error)
         log.error(self.coordinator.compatibility_error)
 
@@ -362,9 +369,6 @@ class UnavailableAutomaticIntegration:
             self.plugin, self.host.config,
             tuple((UnavailableAutomaticAction, spec)
                   for spec in ACTION_SPECS.values()))
-
-    def resources_changed(self):
-        pass
 
     def settings_rows(self):
         if self.host.config.mode == 'companion':
@@ -388,6 +392,7 @@ class UnavailableAutomaticIntegration:
         return False
 
     def shutdown(self, *, uninstall=False):
+        self.closed = True
         self.coordinator.shutdown()
 
 
