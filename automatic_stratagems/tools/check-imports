@@ -40,14 +40,15 @@ ROOT = Path(__file__).resolve().parents[2]
 RULES: tuple[Scope, ...] = (
     # Host scripts and the install hook both execute the package __init__.
     Scope("automatic_stratagems/__init__.py", "file", ()),
+    Scope("automatic_stratagems/host.py", "file", ()),
     Scope("automatic_stratagems/shared", "dir",
           ("automatic_stratagems.shared",)),
     Scope("automatic_stratagems/hostexec", "dir",
           ("automatic_stratagems.shared", "automatic_stratagems.hostexec")),
     Scope("automatic_stratagems/provision", "dir",
-          ("automatic_stratagems.shared", "automatic_stratagems.provision")),
+          ("automatic_stratagems.shared", "automatic_stratagems.provision", "automatic_stratagems.host")),
     Scope("__install__.py", "file",
-          ("automatic_stratagems.shared", "automatic_stratagems.provision")),
+          ("automatic_stratagems.shared", "automatic_stratagems.provision", "automatic_stratagems.host")),
 )
 
 _DYNAMIC_IMPORT_NAMES = ("import_module", "__import__")
