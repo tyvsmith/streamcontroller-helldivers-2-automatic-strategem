@@ -1,8 +1,10 @@
 """StreamController entry point for the automatic-stratagem companion."""
+from pathlib import Path
+
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Adw, GLib
+from gi.repository import Adw, GLib, Gtk
 import globals as gl
 from src.backend.PluginManager.PluginBase import PluginBase
 from src.backend.PluginManager.ActionHolder import ActionHolder
@@ -40,8 +42,11 @@ class CompanionPlugin(PluginBase):
     def automatic_resources_changed(self):
         self.dependency.changed()
 
+    def get_selector_icon(self):
+        return Gtk.Image(file=str(Path(self.PATH) / 'store/avatar.png'), pixel_size=32)
+
     def get_settings_area(self):
-        group = Adw.PreferencesGroup(title='HELLDIVERS 2 Companion')
+        group = Adw.PreferencesGroup(title=self.plugin_name)
         self.dependency.add_controls(group)
         for row in self._automatic_integration.settings_rows():
             group.add(row)

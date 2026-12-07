@@ -28,7 +28,7 @@ sys.path.insert(0, str(source))
 os.chdir(source)
 import main as streamcontroller
 import globals as gl
-from gi.repository import GLib
+from gi.repository import GLib, Gtk
 
 streamcontroller.create_cache_folder()
 streamcontroller.create_global_objects()
@@ -41,12 +41,14 @@ plugins = [gl.plugin_manager.get_plugin_by_id(owner_id, include_disabled=False)
            for owner_id in owners]
 features = [plugin for plugin in plugins if hasattr(plugin, '_automatic_integration')]
 assert features, 'no feature plugins loaded'
-source_page.write_text(json.dumps({'keys': {
-    f'{index}x0': {'states': {'0': {'actions': [{
-        'id': plugin.get_plugin_id() + '::AutoStratagems',
-        'settings': {'capture_backend': 'screenshot', 'group': 'Cancel check'}
-    }]}}} for index, plugin in enumerate(features)
-}}))
+keys = {}
+for index, plugin in enumerate(features):
+    for row, suffix in enumerate(('AutoStratagems', 'ScanStratagems')):
+        keys[f'{index}x{row}'] = {'states': {'0': {'actions': [{
+            'id': plugin.get_plugin_id() + '::' + suffix,
+            'settings': {'capture_backend': 'screenshot', 'group': 'Cancel check'}
+        }]}}}
+source_page.write_text(json.dumps({'keys': keys}))
 completed = False
 started = time.monotonic()
 
@@ -98,9 +100,31 @@ def check():
                 assert not integration.settings_section.get_expanded()
                 assert not integration.settings_section.get_sensitive()
                 integration.enable_row.set_active(True)
+            labels = {
+                row.action_holder.action_id: row.label.get_label()
+                for group in integration.chooser.plugin_group.expander
+                for row in group.get_rows()
+                if getattr(row, 'action_holder', None) and row.get_visible()
+            }
+            for suffix, name in (('AutoStratagems', 'Automatic Stratagem'),
+                                 ('AutomaticStratagem', 'Automatic Stratagem - Placeholder'),
+                                 ('ScanStratagems', 'Automatic Stratagem - Scanner')):
+                assert labels.get(f'{owner}::{suffix}') == name, (owner, suffix)
+            assert f'{owner}::TemporaryScanBack' not in labels
+            assert f'{owner}::ScanSavedHUD' not in labels
+            if owner == 'net_ty_helldivers_2_companion':
+                icon = plugin.get_selector_icon()
+                assert icon.get_paintable().get_intrinsic_width() == 96
+                assert icon.measure(Gtk.Orientation.HORIZONTAL, -1).natural == 32
+            scanner = next(action for action in deck.active_page.get_all_actions()
+                           if action.action_id == owner + '::ScanStratagems')
+            assert any('Automatic Stratagem - Placeholder' in row.get_subtitle()
+                       for row in scanner.get_config_rows() if hasattr(row, 'get_subtitle')
+                       and row.get_subtitle())
+            print('PASS picker names, hidden actions and fixed layout instructions', owner, flush=True)
             # Cancel before any capture is requested. Returning to the source must keep working.
             opener = next(action for action in deck.active_page.get_all_actions()
-                          if action.plugin_base is plugin)
+                          if action.action_id == owner + '::AutoStratagems')
             opener.on_key_down()
             opener.on_key_short_up()
             assert plugin.scan_coordinator.operation_lock.locked(), 'scan did not start'

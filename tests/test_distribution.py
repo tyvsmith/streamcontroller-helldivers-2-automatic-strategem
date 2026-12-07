@@ -21,6 +21,8 @@ class DistributionTests(unittest.TestCase):
         self.assertGreater(tuple(map(int, manifest['version'].split('.'))), (0, 2, 1))
         self.assertEqual(manifest['github'], 'https://github.com/tyvsmith/streamcontroller-helldivers-2-automatic-strategem')
         with ZipFile(ROOT / 'starter.scpage') as bundle:
+            starter = json.loads(bundle.read('manifest.json'))
+            self.assertEqual(starter['plugins'][OWNER]['name'], manifest['name'])
             self.assertIn(OWNER + '::AutoStratagems', bundle.read('page.json').decode())
 
     def test_embedded_archive_omits_upstream_development_tests(self):
@@ -57,8 +59,9 @@ class DistributionTests(unittest.TestCase):
         raw = subprocess.check_output(['git', 'archive', '--worktree-attributes', 'HEAD'], cwd=ROOT)
         with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
             names = set(archive.getnames())
-        for name in ('store/thumbnail.png', 'starter.scpage', 'scan.py', 'scanner-requirements.txt',
-                     '__install__.py', 'automatic_stratagems/scan_runner.py'):
+        for name in ('store/thumbnail.png', 'store/avatar.png', 'starter.scpage', 'scan.py',
+                     'scanner-requirements.txt', '__install__.py', 'automatic_stratagems/scan_runner.py'):
             self.assertIn(name, names)
-        for dirname in ('fixtures/', 'tests/', 'automatic_stratagems/tests/', 'assets/icons/', 'assets/data/'):
+        for dirname in ('fixtures/', 'tests/', 'docs/branding/', 'automatic_stratagems/tests/',
+                        'assets/icons/', 'assets/data/'):
             self.assertFalse(any(name.startswith(dirname) for name in names), dirname)

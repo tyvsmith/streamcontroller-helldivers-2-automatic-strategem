@@ -75,6 +75,22 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         a.configure.assert_called_with('group', 'default')
         row.set_text.assert_called_with('default')
 
+    def test_only_fixed_layout_scanners_explain_placeholder_setup(self):
+        for action_type, settings, generated, needs_placeholder in (
+                (self.mod.AutomaticStratagemScanner, {}, False, True),
+                (self.mod.AutomaticStratagemScanner, {}, True, False),
+                (self.mod.AutomaticStratagemPage, {}, False, False),
+                (self.mod.AutomaticStratagemScanner, {'scan_mode': 'new_page'}, False, False)):
+            with self.subTest(action=action_type.__name__, settings=settings, generated=generated):
+                action = self.rendering_action(action_type, settings)
+                with patch.object(self.coordinator, 'is_temporary_action', return_value=generated), \
+                     patch.object(self.mod.Adw, 'ActionRow', side_effect=lambda **kw: kw):
+                    rows = action.get_config_rows()
+                subtitles = [row.get('subtitle', '') for row in rows if isinstance(row, dict)]
+                self.assertEqual(any('Automatic Stratagem - Placeholder' in text
+                                     and 'same scan group' in text for text in subtitles),
+                                 needs_placeholder)
+
     def test_capture_source_offers_automatic_gamescope_and_screenshot(self):
         action = self.mod.AutomaticStratagemScanner.__new__(self.mod.AutomaticStratagemScanner)
         action.plugin_base = self.plugin

@@ -38,9 +38,10 @@ def write_page(path, page):
 def write_starter(path):
     page = {'keys': {'0x0': button(f'{PLUGIN_ID}::AutoStratagems'),
                      '1x0': button(f'{UPSTREAM_ID}::StratagemHeroToggle')}}
+    plugin_name = json.loads(Path(__file__).with_name('manifest.json').read_text())['name']
     manifest = {'format': 'streamcontroller-page', 'version': 1,
                 'pages': ['HD2 Companion Starter'], 'assets': {},
-                'plugins': {PLUGIN_ID: {'name': 'HELLDIVERS 2 Companion'},
+                'plugins': {PLUGIN_ID: {'name': plugin_name},
                             UPSTREAM_ID: {'name': 'HELLDIVERS 2'}}}
     with zipfile.ZipFile(path, 'x', zipfile.ZIP_DEFLATED) as bundle:
         bundle.writestr('manifest.json', json.dumps(manifest))

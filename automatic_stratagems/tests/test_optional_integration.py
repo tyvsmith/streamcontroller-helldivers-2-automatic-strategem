@@ -1,6 +1,7 @@
 from dataclasses import replace
 import gc
 import importlib
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -55,6 +56,7 @@ class OptionalIntegrationTests(unittest.TestCase):
 
             def register(self, **values):
                 self.registration = values
+                self.plugin_name = json.loads((ROOT / 'manifest.json').read_text())['name']
 
             def get_plugin_id(self):
                 return 'net_ty_helldivers_2_companion'
@@ -548,13 +550,16 @@ class OptionalIntegrationTests(unittest.TestCase):
 
         return Coordinator
 
-    def test_page_opener_and_scanner_have_distinct_chooser_actions(self):
+    def test_public_names_keep_page_scanner_and_placeholder_action_ids(self):
         module, plugin = self.import_without_automatic_actions(
             coordinator_factory=self.coordinator_type())
         opener = plugin.action_holders['net_ty_helldivers_2_companion::AutoStratagems']
         scanner = plugin.action_holders['net_ty_helldivers_2_companion::ScanStratagems']
-        self.assertEqual(opener.action_name, 'Automatic Stratagem Page')
-        self.assertEqual(scanner.action_name, 'Automatic Stratagem Scanner')
+        slot = plugin.action_holders['net_ty_helldivers_2_companion::AutomaticStratagem']
+        self.assertEqual(opener.action_name, 'Automatic Stratagem')
+        self.assertEqual(scanner.action_name, 'Automatic Stratagem - Scanner')
+        self.assertEqual(slot.action_name, 'Automatic Stratagem - Placeholder')
+        self.assertEqual(slot.action_base.__name__, 'AutomaticStratagem')
         self.assertEqual(opener.action_base.__name__, 'AutomaticStratagemPage')
         self.assertEqual(scanner.action_base.__name__,
                          'AutomaticStratagemScanner')

@@ -22,6 +22,9 @@ from .streamcontroller_adapter import source_action_address
 SHUTDOWN_TIMEOUT_SECONDS = (FLATPAK_TERMINATE_GRACE_SECONDS
                             + TERMINATE_GRACE_SECONDS + 1)
 MAIN_CONTEXT_TIMEOUT_SECONDS = 5
+PLACEHOLDER_SETUP_HINT = (
+    'Add at least one Automatic Stratagem - Placeholder on this page in the same scan group.'
+)
 
 
 def scan_mode(action):
@@ -226,7 +229,7 @@ class ScanLifecycle:
             self.coordinator.redraw(context)
             if not new_page and unusable:
                 session.fail(token, 'Add uniquely numbered Automatic slots' if slots
-                             else 'No Automatic slots to fill; add Automatic Stratagem buttons')
+                             else PLACEHOLDER_SETUP_HINT)
                 self.coordinator.registry.persist(action, session)
                 self.coordinator.show_action_error(action)
                 operation.complete()
