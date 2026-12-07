@@ -1,34 +1,30 @@
-# HELLDIVERS 2 automatic stratagems
+[![A diver’s wrist displays a stratagem code beside a Stream Deck filled with stratagem icons](store/thumbnail.png)](docs/branding/header.png)
 
-Scan the loadout screen or expanded mission HUD to assign stratagems to Stream Deck buttons.
+# HELLDIVERS 2 Automatic Stratagems
 
-The companion requires the [original HELLDIVERS 2 StreamController plugin](https://github.com/jslay88/streamcontroller_helldivers_2) to be installed and enabled. That plugin supplies the catalog, icons, names and keyboard settings, and executes each stratagem.
+Turn your loadout or expanded mission HUD into a Stream Deck page with one button.
 
-To test the feature inside HELLDIVERS 2 itself, use the embedded build. The build script copies `automatic_stratagems/` and its embedded adapter into a pinned copy of the original plugin and patches its entry point to register the actions and settings. StreamController loads the result as one plugin.
+1. Install and enable the [original HELLDIVERS 2 plugin](https://github.com/jslay88/streamcontroller_helldivers_2) and this companion in StreamController. The original plugin supplies stratagems, icons, names and keyboard settings.
+2. Select an empty key, choose **Add Action**, then choose **Automatic Stratagem**.
+3. Open the loadout selection screen or expand the stratagem menu in-game, then tap the key. Tap an assigned stratagem to call it or **Back** to return. The next tap on the original key reopens that page. Hold it to scan a fresh page.
 
-| Distribution | Plugin settings | Catalog and input |
-| --- | --- | --- |
-| Companion | Capture and scanner controls are always visible | Uses the active HELLDIVERS 2 plugin |
-| Embedded | Turn on **Enable automatic stratagems** in HELLDIVERS 2 | Uses the included pinned upstream plugin |
+## Build a fixed layout
 
-[Build and try each distribution in an isolated StreamController instance](docs/embedded.md).
-
-## Configure actions
+Add **Automatic Stratagem - Scanner** and at least one **Automatic Stratagem - Placeholder** to the same page and group. Tap the scanner to fill the placeholders. Tap a filled placeholder to call its stratagem.
 
 | Action | Tap | Hold |
 | --- | --- | --- |
-| Automatic Stratagem Scanner | Scan into the current group | Clear the group |
-| Automatic Stratagem | Execute its assignment or scan an empty slot | Rescan the group |
-| Automatic Stratagem Page | Create or reopen its cached page | Regenerate the page |
-| Temporary Scan Back | Return to the source page | |
+| Automatic Stratagem | Scan and open a page, or reopen its saved page | Generate a fresh page |
+| Automatic Stratagem - Placeholder | Call its assigned stratagem, or scan if empty | Rescan the group |
+| Automatic Stratagem - Scanner | Fill this page's placeholders in the same group | Clear the group's assignments |
 
-- choose Automatic, Gamescope or Screenshot capture in scanner or page action settings
-- configure the screenshot key or script, folder, cleanup and worker count in plugin settings
-- assign fixed slots, automatic positions, groups and color filters in action settings
-- open the game's selection screen or expanded mission HUD before scanning
-- use Back on generated pages to return to the original page
+Choose Automatic, Gamescope or Screenshot capture in the scanner or page action settings. Configure the screenshot key or script, folder, cleanup and worker count in plugin settings. Each placeholder supports automatic or fixed positions and optional color filters.
 
-Both distributions retain their existing action IDs and saved pages. The companion also accepts the legacy **Scan saved HUD** action ID. The companion starter page pairs a live page button with the upstream Hero toggle.
+## Test inside the original plugin
+
+The embedded build copies the shared feature and its adapter into a pinned copy of the original HELLDIVERS 2 plugin. Enable **automatic stratagems** in that plugin's settings to show the actions. The companion exposes the same actions as a separate plugin. [Build and try either mode in an isolated StreamController instance](docs/embedded.md).
+
+Both distributions retain their existing action IDs and saved pages. The companion also accepts the legacy **Scan saved HUD** action ID. Its starter page pairs the page button with the upstream Hero toggle.
 
 ## Recover setup
 
