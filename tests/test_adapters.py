@@ -102,3 +102,21 @@ class AdapterTests(unittest.TestCase):
         self.manager.get_plugin_by_id.side_effect = RuntimeError('registry is reloading')
         with self.assertRaisesRegex(host.FeatureUnavailable, 'registry is reloading'):
             self.adapter.refresh_resources()
+
+    def test_replacement_while_reading_is_reported_before_publishing(self):
+        replacement = SimpleNamespace(**vars(self.plugin))
+        self.manager.get_plugin_by_id.side_effect = [self.plugin, replacement]
+        with self.assertRaisesRegex(host.FeatureUnavailable, 'changed'):
+            self.adapter.refresh_resources()
+
+    def test_another_thread_cannot_rebind_a_slot_to_a_replacement(self):
+        from concurrent.futures import ThreadPoolExecutor
+        view = self.adapter.refresh_resources()
+        replacement = SimpleNamespace(**vars(self.plugin))
+        self.manager.get_plugin_by_id.return_value = replacement
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            new_view = pool.submit(self.adapter.refresh_resources).result()
+            self.assertFalse(self.adapter.dispatch('Reinforce', view.stratagems['Reinforce']))
+            self.assertTrue(pool.submit(self.adapter.dispatch, 'Reinforce',
+                                        new_view.stratagems['Reinforce']).result())
+        self.assertIs(self.callback.call_args.args[0].plugin_base, replacement)

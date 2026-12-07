@@ -1,6 +1,7 @@
 """Read resources and call the registered stratagem action on its owning plugin."""
 import logging
 from pathlib import Path
+from threading import local
 from types import MappingProxyType, SimpleNamespace
 
 from ..automatic_stratagems.host import FeatureUnavailable, ResourceView
@@ -18,6 +19,7 @@ def action_callback(plugin, key):
 class NativeHost:
     def __init__(self, config):
         self.config = config
+        self._caller = local()
         self._binding = None
 
     def active_plugin(self):
@@ -41,7 +43,12 @@ class NativeHost:
             identity = previous[1] if previous and previous[0] is plugin else object()
             view = ResourceView((identity, fingerprint, language), root,
                                 sequences, locale, plugin.get_show_labels())
+            if self.active_plugin() is not plugin:
+                raise FeatureUnavailable('HELLDIVERS 2 changed while reading its catalog. Retry.')
             self._binding = (plugin, identity, view)
+            # GTK and deck events may refresh concurrently. A slot must dispatch
+            # against the generation its own event observed before admission.
+            self._caller.generation = view.generation
             return view
         except FeatureUnavailable:
             self._binding = None
@@ -58,6 +65,8 @@ class NativeHost:
             binding = self._binding
             plugin = self.active_plugin()
             if not binding or binding[0] is not plugin or plugin.executing or plugin.ui is None:
+                return False
+            if binding[2].generation != getattr(self._caller, 'generation', None):
                 return False
             sequence = tuple(sequence)
             if binding[2].stratagems.get(key) != sequence or tuple(plugin.stratagems[key]) != sequence:
