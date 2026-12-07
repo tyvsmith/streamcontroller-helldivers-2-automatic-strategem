@@ -1,0 +1,49 @@
+--- a/main.py
++++ b/main.py
+@@ -13,6 +13,9 @@
+ from gi.repository import Gtk, Adw
+ from loguru import logger as log
+ 
++from .automatic_stratagems.host import FeatureConfig
++from .automatic_stratagems.integration import create_integration
++from .plugin_adapters.embedded import EmbeddedHost
+ from .key_mapping import (
+     DEFAULT_DIRECTION_KEY_LAYOUT,
+     get_direction_key as resolve_direction_key,
+@@ -493,6 +496,12 @@
+             action_name=self.lm.get("actions.CustomStratagem.name", "Custom Stratagem")
+         ))
+ 
++        import globals as gl
++
++        config = FeatureConfig.for_plugin(self.get_plugin_id(), self.PATH, gl.DATA_PATH, "embedded")
++        self._automatic_integration = create_integration(self, EmbeddedHost(self, config))
++        self._automatic_integration.install()
++
+         self.register(
+             plugin_name=self.lm.get("plugin.name"),
+             github_repo="https://github.com/jslay88/streamcontroller_helldivers_2",
+@@ -500,7 +509,13 @@
+             app_version="1.5.0-beta"
+         )
+ 
+-    
++        self._automatic_integration.resources_changed()
++        self._automatic_integration.schedule_visibility()
++
++    def on_uninstall(self):
++        self._automatic_integration.shutdown(uninstall=True)
++        super().on_uninstall()
++
+     def init_locale_manager(self):
+         self.lm = self.locale_manager
+         self.lm.set_to_os_default()
+@@ -578,6 +593,8 @@
+         
+         # Display settings
+         group.add(self._create_show_labels_row())
++        for row in self._automatic_integration.settings_rows():
++            group.add(row)
+         
+         return group
+     
