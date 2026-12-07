@@ -1,61 +1,52 @@
-# HELLDIVERS 2 Companion
+# HELLDIVERS 2 automatic stratagems
 
-- install from custom repository `https://github.com/tyvsmith/streamcontroller_helldivers_2`, branch `codex/standalone-companion-install`
-- keep **HELLDIVERS 2** installed; the companion attempts its Store installation when missing
-- open companion settings, enable **Automatic stratagems**, and wait for scanner setup to report ready
-- configure capture in companion settings; configure direction keys, modifier, delay, labels and Hero mode in HELLDIVERS 2
+Scan the loadout screen or expanded mission HUD to assign stratagems to Stream Deck buttons.
 
-## Actions
+| Distribution | Plugin settings | Catalog and input |
+| --- | --- | --- |
+| Companion | Capture and scanner controls are always visible | Uses the active HELLDIVERS 2 plugin |
+| Embedded | Turn on **Enable automatic stratagems** in HELLDIVERS 2 | Uses the included pinned upstream plugin |
+
+[Build and try each distribution in an isolated StreamController instance](docs/embedded.md).
+
+## Configure actions
 
 | Action | Tap | Hold |
 | --- | --- | --- |
-| Automatic Stratagem Scanner | Scan into the current group | Clear that group |
-| Automatic Stratagem | Execute its assignment; scan if empty | Rescan its group |
-| Automatic Stratagem Page | Create or reopen its cached page | Regenerate its page |
-| Temporary Scan Back | Return to the source page | No alternate action |
+| Automatic Stratagem Scanner | Scan into the current group | Clear the group |
+| Automatic Stratagem | Execute its assignment or scan an empty slot | Rescan the group |
+| Automatic Stratagem Page | Create or reopen its cached page | Regenerate the page |
+| Temporary Scan Back | Return to the source page | |
 
-- choose Automatic, Gamescope or Screenshot capture per scanner/page action
-- use the selection screen or expanded mission HUD; the scanner does not open the menu
-- assign fixed slot numbers, automatic positions, groups and color filters in action settings
-- generated pages open automatically and retain their assignments across restart
-- existing prototype **Scan saved HUD** buttons become live Automatic Stratagem Page buttons
-- Back is added to generated pages and hidden from the action chooser
+- choose Automatic, Gamescope or Screenshot capture in scanner or page action settings
+- configure the screenshot key or script, folder, cleanup and worker count in plugin settings
+- assign fixed slots, automatic positions, groups and color filters in action settings
+- open the game's selection screen or expanded mission HUD before scanning
+- use Back on generated pages to return to the original page
 
-## Dependency and setup recovery
+Both distributions retain their existing action IDs and saved pages. The companion also accepts the legacy **Scan saved HUD** action ID. The companion starter page pairs a live page button with the upstream Hero toggle.
 
-- **Installing** shows Store installation progress; completion or failure produces a notification when notifications are enabled
-- **Installed** disables the install button; **Retry upstream check** checks a repaired or updated upstream plugin
-- missing Store APIs fall back to StreamController's missing-plugin notification and the upstream project link
-- existing broken, disabled or incompatible installations are preserved; repair/update them through the Store, restart, then Retry
-- **Run setup** repairs scanner dependencies; enabling the feature and Store updates also prepare them
+## Recover setup
 
-## Move the integrated feature
+The companion checks for HELLDIVERS 2 after plugin discovery and can install it through the Store. **Retry upstream check** rechecks the active plugin after a repair or restart. If installation fails, the dependency row shows the reason and links to the upstream project. Existing disabled or incompatible installations require repair or enablement in the Store.
 
-Stop StreamController before running:
+**Scanner setup** shows the scanner runtime's status. Select **Run setup** to repair it. Store installation prepares the companion scanner even when upgraded settings contain an old disabled flag. Embedded setup runs when enabled.
+
+## Execute assignments
+
+The registered upstream action handles direction keys, modifier, delay, labels and Hero mode. A completed callback confirms dispatch. Upstream can handle an input error internally, and game acceptance remains unknown.
+
+Each integration coordinates its own scans and slot presses. Ordinary upstream buttons and the other distribution can run during a scan. A resource replacement invalidates pending results. Reload the page or rescan after changing upstream labels. Restart StreamController after an upstream update that changes registered actions.
+
+## Existing installations
+
+A companion repository URL change keeps its owner ID, pages and settings. Migration applies only when moving *embedded* assignments into the companion. Stop StreamController, preview the changes, then apply if desired.
 
 ```sh
 python tools/migrate-feature.py --data /path/to/StreamController/data
 python tools/migrate-feature.py --data /path/to/StreamController/data --apply
 ```
 
-The first command previews changes. Migration backs up edited files, preserves action settings and ordinary upstream actions, and copies automatic settings/state without overwriting existing companion preferences. Upstream plugin files and settings stay intact.
+The migration backs up changed files and retains ordinary upstream actions and existing companion preferences.
 
-## Execution behavior
-
-- delegate slot presses to the real upstream plugin; inherit its key settings, busy flag and error handling
-- coordinate scans and slot presses within the companion; ordinary upstream buttons can run during a scan
-- retain stale-assignment checks and capture cleanup, with no upstream method interception
-- reload the companion page or rescan after changing upstream Show Labels
-- treat dispatch as a request: upstream provides no execution-success result
-
-## Updates
-
-- update the companion from the same custom branch; update HELLDIVERS 2 separately
-- resource paths resolve from the loaded upstream plugin, with no bundled catalog or stratagem icons
-- scans re-read upstream resources; changed resources invalidate recognition caches
-- restart after upstream updates so registered actions match its catalog
-- use `starter.scpage` on StreamController versions with bundle import support; it contains a live page button and upstream Hero toggle
-
-[Design and compatibility](PROPOSAL.md) · [Verification](VERIFICATION.md)
-
-Full feature source: [PR #28](https://github.com/jslay88/streamcontroller_helldivers_2/pull/28), revision `fc36210e8780cdc24fb15a5fe1ae58dbcd6f2b87`. The source branch is `codex/standalone-companion`; its `companion/` subtree becomes the install branch.
+[Source provenance](docs/provenance.md) · [Verification report](VERIFICATION.md)
