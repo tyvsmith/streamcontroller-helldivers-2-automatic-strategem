@@ -16,8 +16,10 @@ class ResourceLifecycleTests(ActionTestHarness, TestCase):
                 queued = []
                 report = {'status': 'matched', 'rows': [{'id': 'A'}]}
                 with patch.object(self.mod.scan_lifecycle, 'run_scan', return_value=report), \
-                     patch.object(self.mod.GLib, 'idle_add', side_effect=lambda cb, *args: queued.append((cb, args))):
+                     patch.object(self.mod.scan_lifecycle.GLib, 'idle_add',
+                                  side_effect=lambda cb, *args: queued.append((cb, args))):
                     self.coordinator.start(action, replace=True)
+                    self.wait_for_queue(queued)
                     self.wait_for_input_release()
                     complete, args = queued.pop()
                     view = self.coordinator.host.refresh_resources()
@@ -29,6 +31,47 @@ class ResourceLifecycleTests(ActionTestHarness, TestCase):
                 self.assertNotIn('A', self.coordinator.session(action).snapshot().assignments.values())
                 self.assertNotEqual(self.coordinator.session(action).snapshot().status, 'scanning')
                 self.coordinator.actions.discard(action)
+
+    def test_page_reload_refreshes_labels_and_dependency_status_once_for_all_slots(self):
+        integration = self.plugin._automatic_integration
+        def publish():
+            try:
+                view = self.host.refresh_resources()
+            except self.mod.FeatureUnavailable as error:
+                self.coordinator.replace_resources(None, str(error))
+            else:
+                self.coordinator.replace_resources(view, None)
+        integration.resources_changed = publish
+        self.plugin.lm = {'actions.A.labels.bottom': 'Laser'}
+        self.plugin.get_show_labels = lambda: True
+        publish()
+        first = self.rendering_action(self.mod.AutomaticStratagem)
+        second = self.rendering_action(self.mod.AutomaticStratagem)
+        first.on_ready_called = second.on_ready_called = True
+        session = self.coordinator.session(first)
+        token = session.begin([1])
+        session.finish(token, {'status': 'matched', 'rows': [{'id': 'A'}]}, self.plugin.stratagems)
+        pending = []
+        with patch.object(self.mod.GLib, 'idle_add', side_effect=pending.append):
+            first.on_ready()
+            second.on_ready()
+            first.set_bottom_label.assert_called_with('Laser')
+            self.plugin.get_show_labels = lambda: False
+            first.on_update()
+            second.on_update()
+            self.assertEqual(len(pending), 1)
+            pending.pop()()
+            for slot in (first, second):
+                slot.set_bottom_label.assert_called_with('')
+            with patch.object(self.host, 'refresh_resources',
+                              side_effect=self.mod.FeatureUnavailable('Enable HELLDIVERS 2')):
+                first.on_update()
+                pending.pop()()
+            self.assertEqual(self.coordinator.resource_error, 'Enable HELLDIVERS 2')
+            second.set_bottom_label.assert_called_with('See setup')
+            first.on_update()
+            pending.pop()()
+            self.assertIsNone(self.coordinator.resource_error)
 
     def test_dependency_loss_during_preparation_prevents_worker_launch(self):
         action = self.rendering_action(self.mod.AutomaticStratagem)

@@ -50,6 +50,7 @@ class ScanCoordinator:
         self.plugin = plugin
         self.host = host
         self.operation_lock = Lock()
+        self._refresh_pending = Lock()
         self.resources = None
         self.resource_error = None
         self.registry = session_registry.SessionRegistry(self, state_dir)
@@ -251,6 +252,23 @@ class ScanCoordinator:
                 except Exception:
                     log.exception('Unable to redraw automatic action after resource change')
 
+    def schedule_resource_refresh(self):
+        """Refresh once on GTK when a page reloads several actions together."""
+        if self.closed or not self._refresh_pending.acquire(blocking=False):
+            return
+
+        def refresh():
+            self._refresh_pending.release()
+            if not self.closed:
+                self.plugin._automatic_integration.resources_changed()
+            return False
+
+        try:
+            GLib.idle_add(refresh)
+        except Exception:
+            self._refresh_pending.release()
+            raise
+
     def current_resources(self, action=None):
         """Check the registry before admission, without calling GTK synchronously."""
         try:
@@ -260,9 +278,9 @@ class ScanCoordinator:
         if (view is not None and self.resources is not None
                 and view.generation == self.resources.generation):
             if self.resources.show_labels != view.show_labels:
-                GLib.idle_add(self.plugin._automatic_integration.resources_changed)
+                self.schedule_resource_refresh()
             return view
-        GLib.idle_add(self.plugin._automatic_integration.resources_changed)
+        self.schedule_resource_refresh()
         if action is not None:
             self.show_action_error(action)
         return None
@@ -293,6 +311,7 @@ class ScanActionBase(KeyAction):
         return self.plugin_base.scan_coordinator
 
     def on_ready(self):
+        self.coordinator.schedule_resource_refresh()
         self.coordinator.register_action(self)
         self.show()
 
@@ -301,6 +320,7 @@ class ScanActionBase(KeyAction):
         self.render()
 
     def on_update(self):
+        self.coordinator.schedule_resource_refresh()
         self.show()
 
     def on_tick(self):

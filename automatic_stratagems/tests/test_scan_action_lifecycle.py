@@ -347,7 +347,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             execute.assert_called_once()
 
     def test_host_update_forces_redraw_of_same_snapshot(self):
-        a=self.mod.AutomaticStratagem.__new__(self.mod.AutomaticStratagem)
+        a=self.rendering_action(self.mod.AutomaticStratagem)
         a.displayed=(1,1,'A'); a.render=Mock()
         a.on_update()
         self.assertIsNone(a.displayed)
