@@ -1,11 +1,13 @@
 import json
 from pathlib import Path
+import shutil
 import sys
 from tempfile import TemporaryDirectory
 import unittest
 
 from PIL import Image
 
+from .catalog_support import expected_id, extended_catalog_selected
 from automatic_stratagems import fixture_evaluation
 from automatic_stratagems.scanner.capture_backends import capture_issue
 
@@ -72,11 +74,23 @@ EXPECTED = {
 class HdrFullSceneTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.cases = fixture_evaluation.validate_manifest(MANIFEST)
         cls.temporary = TemporaryDirectory()
         cls.addClassCleanup(cls.temporary.cleanup)
+        manifest = MANIFEST
+        if not extended_catalog_selected():
+            # Keep the original visual labels. Validate and evaluate a separate
+            # manifest for the scanner that lacks the Eagle Gas Airstrike.
+            staged = Path(cls.temporary.name) / 'hdr-full-scenes'
+            shutil.copytree(FIXTURES, staged)
+            manifest = staged / MANIFEST.name
+            value = json.loads(manifest.read_text())
+            for item in value['cases']:
+                ids = item['expected']['ids']
+                item['expected']['ids'] = [expected_id(key) for key in ids]
+            manifest.write_text(json.dumps(value))
+        cls.cases = fixture_evaluation.validate_manifest(manifest)
         cls.artifact = fixture_evaluation.evaluate_manifest(
-            MANIFEST, Path(cls.temporary.name) / 'results.json',
+            manifest, Path(cls.temporary.name) / 'results.json',
             split='calibration', workers=1, interpreter=sys.executable)
 
     def test_manifest_pins_reencoded_bytes_and_original_capture_digest(self):
@@ -88,12 +102,13 @@ class HdrFullSceneTests(unittest.TestCase):
                     EXPECTED[case.relative_path])
                 self.assertEqual(case.split, 'calibration')
                 self.assertEqual(case.expected_mode, mode)
-                self.assertEqual(case.expected_ids, identifiers)
+                self.assertEqual(case.expected_ids, [expected_id(key) for key in identifiers])
                 self.assertEqual(case.dimensions, dimensions)
                 self.assertEqual(case.sha256, digest)
                 self.assertEqual(case.source_sha256, source_digest)
                 source = next(item for item in manifest
                               if item['path'] == case.relative_path)
+                self.assertEqual(source['expected']['ids'], identifiers)
                 self.assertEqual(source['provenance']['source'],
                                  'user-provided original HDR screenshot')
                 self.assertEqual(source['provenance']['hdr'], 'user-reported')
@@ -108,6 +123,7 @@ class HdrFullSceneTests(unittest.TestCase):
             with self.subTest(path=case['path']):
                 self.assertIsNone(case['error'])
                 mode, identifiers, *_ = EXPECTED[case['path']]
+                identifiers = [expected_id(key) for key in identifiers]
                 status = ('no_detections' if not identifiers else
                           'partial' if None in identifiers else 'matched')
                 self.assertEqual(case['actual_mode'], mode)

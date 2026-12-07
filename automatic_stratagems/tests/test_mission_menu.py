@@ -3,6 +3,7 @@ import json
 import unittest
 from pathlib import Path
 from PIL import Image
+from .catalog_support import expected_id
 from automatic_stratagems.scanner.stratagem_detection import catalog, detect_mission_icons
 
 FIXTURES = Path(__file__).parent / 'fixtures' / 'mission-panels'
@@ -119,7 +120,8 @@ class MissionMenuTests(unittest.TestCase):
                     image = Image.new('RGB', (5120, 2160))
                     image.paste(panel, (0, 0))
                 expected = MISSION_EXPECTATIONS[path.name]
-                self.assertEqual([r['id'] for r in detect_mission_icons(image, catalog())], expected)
+                self.assertEqual([r['id'] for r in detect_mission_icons(image, catalog())],
+                                 [expected_id(key) for key in expected])
 
     def test_short_bright_border_keeps_its_detected_top(self):
         from automatic_stratagems.scanner.mission_layout import mission_frames
