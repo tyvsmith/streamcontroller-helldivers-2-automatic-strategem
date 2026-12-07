@@ -18,6 +18,7 @@ from automatic_stratagems.scan_session import ScanSession
 from automatic_stratagems.temporary_scan_page import TemporaryScanPages
 from .action_test_support import ActionTestHarness
 from .test_temporary_scan_page import Deck, PageManager
+from automatic_stratagems.tests.package_loader import PACKAGE
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = Path(__file__).parent / 'fixtures'
@@ -36,8 +37,8 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.source.write_text('{"keys": {}}')
         self.deck = Deck(self.source)
         self.page = self.deck.active_page
-        self.coordinator = self.mod.ScanCoordinator(self.plugin, self.root / 'scan-state')
-        self.pages = TemporaryScanPages(self.root / 'pages', PageManager(), self.coordinator.store)
+        self.coordinator = self.make_coordinator(self.root / 'scan-state')
+        self.pages = TemporaryScanPages(self.root / 'pages', PageManager(), self.coordinator.store, owner_id=PACKAGE)
         self.coordinator.temporary_pages = self.pages
         self.opener = self.rendering_action(self.mod.AutomaticStratagemPage)
         self.opener.input_ident = type('Input', (), {'input_type': 'keys', 'json_identifier': '0x0'})()
@@ -121,7 +122,7 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.assertEqual(len(self.threads), 1)
         self.threads[0].join(60)
         self.assertFalse(self.threads[0].is_alive(), 'Scanner worker did not finish')
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertEqual(len(self.processes), 1)
         self.assertIsNotNone(self.processes[0].poll(), 'Scanner was not reaped')
 
@@ -166,7 +167,7 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.start_replay()
         self.assertTrue(self.launched.wait(10))
         self.coordinator.cancel_context(self.coordinator.context(self.opener))
-        self.assertTrue(self.plugin.input_lock.locked(), 'Ownership released before process cleanup')
+        self.assertTrue(self.coordinator.operation_lock.locked(), 'Ownership released before process cleanup')
         self.launch_gate.set()
         self.join_worker()
         self.assertTrue(self.queued.empty())

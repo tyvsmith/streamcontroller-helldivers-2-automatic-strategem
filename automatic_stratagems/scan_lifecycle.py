@@ -119,21 +119,21 @@ class ScanLifecycle:
         if (plan is not None
                 and self.active_scans.get(plan.context) is operation):
             self.active_scans.pop(plan.context, None)
-        self.coordinator.plugin.input_lock.release()
+        self.coordinator.operation_lock.release()
 
-    def _prepare_scan_operation(self, action, operation, *, replace, regenerate):
+    def _prepare_scan_operation(self, action, operation, resources, *, replace, regenerate):
         # A refused or failed preparation completes the operation even when
         # its cleanup raises; completion is idempotent.
         prepared = False
         try:
             prepared = self._prepare_scan_plan(
-                action, operation, replace=replace, regenerate=regenerate)
+                action, operation, resources, replace=replace, regenerate=regenerate)
             return prepared
         finally:
             if not prepared:
                 operation.complete()
 
-    def _prepare_scan_plan(self, action, operation, *, replace, regenerate):
+    def _prepare_scan_plan(self, action, operation, resources, *, replace, regenerate):
         context = session = token = None
         source_action = cached_path = None
         attempt_id = None
@@ -194,6 +194,8 @@ class ScanLifecycle:
                 self.coordinator.show_action_error(action)
                 operation.complete()
                 return False
+            if not self._resources_current(resources):
+                raise CancelledError()
             token = session.begin(filters, replace=replace, transient=new_page, keep=keep)
             if token is None:
                 if new_page:
@@ -206,7 +208,7 @@ class ScanLifecycle:
             if new_page:
                 page_attempts.bind_page_attempt(action, attempt_id, session, token)
             operation.bind_plan(ScanPlan(
-                context=context, session=session, token=token,
+                context=context, session=session, token=token, resources=resources,
                 backend=normalize_capture_backend(operation_image_settings),
                 workers=scan_workers(
                     self.coordinator.plugin.get_settings().get('scan_workers', 2)),
@@ -283,13 +285,17 @@ class ScanLifecycle:
         try:
             if self.coordinator.closed or not plan.session.is_active(plan.token):
                 return False
-            if (not self.coordinator.enabled or not action.get_is_present()
+            view = self.coordinator.current_resources()
+            if (view is None or view.generation != plan.resources.generation
+                    or not self.coordinator.enabled or not action.get_is_present()
                     or self.coordinator.context(action) != plan.context):
                 if plan.new_page:
                     page_attempts.finish_page_attempt(
                         action, plan.attempt_id, 'cancelled', 'Scan cancelled',
                         session=plan.session, token=plan.token)
                 plan.session.cancel()
+                if not plan.new_page:
+                    self.coordinator.persist_context(plan.context, plan.session)
             elif source_identity(
                     self.coordinator.page_flow._operation_image_settings(action)
                     ) != plan.source_snapshot:
@@ -317,7 +323,7 @@ class ScanLifecycle:
                     accepted = plan.session.finish_transient(plan.token)
                 else:
                     accepted = plan.session.finish(
-                        plan.token, report, self.coordinator.plugin.stratagems, colors)
+                        plan.token, report, plan.resources.stratagems, colors)
                 if accepted:
                     result = (self.coordinator.page_flow.page_result(
                                   action, report, colors,
@@ -372,8 +378,10 @@ class ScanLifecycle:
             expected = (plan.context, plan.source_action,
                         plan.scan_revision, plan.cached_path,
                         plan.source_snapshot)
+            view = self.coordinator.current_resources()
             valid = (
-                self.active_scans.get(plan.context) is operation
+                view is not None and view.generation == plan.resources.generation
+                and self.active_scans.get(plan.context) is operation
                 and not operation.cancel.is_set()
                 and not self.coordinator.closed and self.coordinator.enabled
                 and action.get_is_present()
@@ -407,7 +415,9 @@ class ScanLifecycle:
                 if plan.regenerate:
                     setup_kwargs = dict(
                         backend=plan.backend, cancel_event=operation.cancel,
-                        upstream_path=getattr(self.coordinator.plugin, "upstream_path", None))
+                        upstream_path=plan.resources.root,
+                        owner_id=self.coordinator.host.config.owner_id,
+                        cache_root=self.coordinator.host.config.cache_root)
                     if plan.image_source is not None:
                         setup_kwargs['image_source'] = plan.mutable_image_source()
                     check_scan_setup(self.coordinator.plugin.PATH, **setup_kwargs)
@@ -432,11 +442,13 @@ class ScanLifecycle:
                     if operation.cancel.is_set() or not operation.continue_scan:
                         return
                 colors = catalog_colors(
-                    getattr(self.coordinator.plugin, "upstream_path", self.coordinator.plugin.PATH), self.coordinator.plugin.stratagems)
+                    plan.resources.root, plan.resources.stratagems, plan.resources.generation)
                 scan_kwargs = dict(
                     backend=plan.backend, workers=plan.workers,
                     cancel_event=operation.cancel,
-                    upstream_path=getattr(self.coordinator.plugin, "upstream_path", None))
+                    upstream_path=plan.resources.root,
+                    owner_id=self.coordinator.host.config.owner_id,
+                    cache_root=self.coordinator.host.config.cache_root)
                 if plan.image_source is not None:
                     scan_kwargs['image_source'] = plan.mutable_image_source()
                 report = run_scan(self.coordinator.plugin.PATH, **scan_kwargs)
@@ -478,14 +490,17 @@ class ScanLifecycle:
         if (self.coordinator.closed or not self.coordinator.enabled
                 or not action.get_is_present()):
             return
-        if not self.coordinator.plugin.input_lock.acquire(blocking=False):
+        view = self.coordinator.current_resources(action)
+        if view is None:
+            return
+        if not self.coordinator.operation_lock.acquire(blocking=False):
             self.coordinator.show_action_error(action)
             return
         operation = ScanOperation(
             action, continue_scan=not regenerate,
             on_complete=self._complete_scan_operation)
         if not self._prepare_scan_operation(
-                action, operation, replace=replace, regenerate=regenerate):
+                action, operation, view, replace=replace, regenerate=regenerate):
             return
         try:
             self._launch_scan_worker(action, operation)
@@ -494,6 +509,10 @@ class ScanLifecycle:
             if not operation.started:
                 operation.complete()
 
+    def _resources_current(self, resources):
+        view = self.coordinator.resources
+        return view is not None and view.generation == resources.generation
+
     def _launch_scan_worker(self, action, operation):
         plan = operation.plan
         try:
@@ -501,6 +520,7 @@ class ScanLifecycle:
                 target=partial(self._run_scan_worker, action, operation),
                 name='hd2-scan', daemon=True))
             if (operation.cancel.is_set() or self.coordinator.closed
+                    or not self._resources_current(plan.resources)
                     or not self.coordinator.enabled
                     or not action.get_is_present()
                     or self.coordinator.context(action) != plan.context

@@ -14,7 +14,7 @@ class ScanOperationTests(unittest.TestCase):
     def plan(self):
         return ScanPlan(
             context=('deck', '/page', 'group'), session=Subject(), token=3,
-            backend='screenshot', workers=2, source_snapshot=('source',),
+            backend='screenshot', workers=2, resources=object(), source_snapshot=('source',),
             image_source={'kind': 'folder', 'path': '/captures'},
             source_action=None, cached_path=None, scan_revision=8,
             new_page=False, regenerate=False, attempt_id=None)

@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
 from .action_test_support import ActionTestHarness
+from automatic_stratagems.tests.package_loader import PACKAGE
 
 
 class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
@@ -276,7 +277,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         thread.assert_called_once()
         self.assertEqual(
             set(self.coordinator.session(later).snapshot().assignments), {1, 2})
-        self.plugin.input_lock.release()
+        self.coordinator.operation_lock.release()
 
     def test_default_auto_without_usable_topology_never_uses_slot_one(self):
         action = self.rendering_action(self.mod.AutomaticStratagem, {})
@@ -291,7 +292,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         self.assertIsNone(action.slot())
         action.render()
         self.assertEqual(action.set_center_label.call_args.args[0], '?')
-        with patch.object(self.mod, 'execute_stratagem') as execute, \
+        with patch.object(self.host, 'dispatch') as execute, \
              patch.object(self.mod.scan_lifecycle, 'Thread') as thread:
             action.on_key_down()
             action.on_key_short_up()
@@ -314,19 +315,19 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         thread.assert_not_called()
         scanner.show_error.assert_called_once_with(duration=3)
         unresolved.show_error.assert_not_called()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_default_auto_malformed_topology_fails_closed_without_render_error(self):
         malformed = (
             ({'keys': []}, {'keys': {}}),
             ({'keys': {'-1x0': {'states': {'0': {'actions': [
-                {'id': self.mod.AUTOMATIC_ACTION_ID, 'settings': {}}]}}}}},
+                {'id': f'{PACKAGE}::AutomaticStratagem', 'settings': {}}]}}}}},
              {'keys': {'-1x0': {0: {0: None}}}}),
             ({'keys': {'0x0': {'states': {'-1': {'actions': [
-                {'id': self.mod.AUTOMATIC_ACTION_ID, 'settings': {}}]}}}}},
+                {'id': f'{PACKAGE}::AutomaticStratagem', 'settings': {}}]}}}}},
              {'keys': {'0x0': {-1: {0: None}}}}),
             ({'keys': {'0x0': {'states': {'0': {'actions': [
-                {'id': self.mod.AUTOMATIC_ACTION_ID, 'settings': {}}]}}}}},
+                {'id': f'{PACKAGE}::AutomaticStratagem', 'settings': {}}]}}}}},
              {'keys': []}),
         )
         for data, objects in malformed:
@@ -359,7 +360,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
     def test_malformed_sibling_keeps_explicit_slot_reconcile_non_authoritative(self):
         action = self.page_automatic_action((0, 0), {'slot': 1})
         self.page.dict['keys']['invalid-coordinate'] = {'states': {'0': {'actions': [{
-            'id': self.mod.AUTOMATIC_ACTION_ID, 'settings': {'slot': 2}}]}}}
+            'id': f'{PACKAGE}::AutomaticStratagem', 'settings': {'slot': 2}}]}}}
         self.page.action_objects['keys']['invalid-coordinate'] = {0: {0: Mock()}}
         self.plugin.stratagems['B'] = ['DOWN']
         session = self.coordinator.session(action)
@@ -376,7 +377,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         action = self.page_automatic_action((0, 0), {'slot': 1})
         identifier = f'{"9" * 5000}x0'
         self.page.dict['keys'][identifier] = {'states': {'0': {'actions': [{
-            'id': self.mod.AUTOMATIC_ACTION_ID, 'settings': {'slot': 2}}]}}}
+            'id': f'{PACKAGE}::AutomaticStratagem', 'settings': {'slot': 2}}]}}}
         self.page.action_objects['keys'][identifier] = {0: {0: Mock()}}
         self.plugin.stratagems['B'] = ['DOWN']
         session = self.coordinator.session(action)
@@ -394,7 +395,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         action.page = types.SimpleNamespace(
             json_path='/tmp/HD2.json',
             dict={'keys': {'0x0': {'states': {True: {'actions': [
-                {'id': self.mod.AUTOMATIC_ACTION_ID, 'settings': {}}]}}}}},
+                {'id': f'{PACKAGE}::AutomaticStratagem', 'settings': {}}]}}}}},
             action_objects={'keys': {'0x0': {1: {0: action}}}})
 
         self.assertIsNone(action.slot())
@@ -410,7 +411,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
 
         thread.assert_called_once()
         self.assertEqual(set(self.coordinator.session(action).snapshot().assignments), {7})
-        self.plugin.input_lock.release()
+        self.coordinator.operation_lock.release()
 
     def test_automatic_allocation_reserves_explicit_slots(self):
         automatic_first = self.page_automatic_action((0, 0))
@@ -489,7 +490,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         first.on_key_down()
         second.configure('slot', 1)
 
-        with patch.object(self.mod, 'execute_stratagem') as execute:
+        with patch.object(self.host, 'dispatch') as execute:
             first.on_key_short_up()
         execute.assert_not_called()
 
@@ -574,6 +575,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
     def test_automatic_config_explains_unconfirmed_assignment_and_last_scan(self):
         action = self.rendering_action(self.mod.AutomaticStratagem, {'slot': 1})
         action.plugin_base.lm = Mock()
+        self.coordinator.resources = self.host.refresh_resources()
         action.plugin_base.lm.get.return_value = 'Alpha Stratagem'
         session = self.coordinator.session(action)
         token = session.begin({1: 'any'})
@@ -605,7 +607,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
 
     def test_restored_assignment_is_cleared_when_filter_changes(self):
         with TemporaryDirectory() as directory:
-            self.coordinator = self.mod.ScanCoordinator(self.plugin, state_dir=directory)
+            self.coordinator = self.make_coordinator(state_dir=directory)
             self.deck = type('Deck', (), {'serial_number': lambda self: 'deck-one'})()
             action = self.rendering_action(
                 self.mod.AutomaticStratagem, {'slot': 1, 'color_filter': 'red'})
@@ -616,7 +618,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
                            self.plugin.stratagems, {'A': 'red'})
             self.coordinator.registry.persist(action, session)
 
-            restored = self.mod.ScanCoordinator(self.plugin, state_dir=directory)
+            restored = self.make_coordinator(state_dir=directory)
             self.plugin.scan_coordinator = restored
             settings = {'slot': 1, 'color_filter': 'blue'}
             action.get_settings = lambda: dict(settings)
@@ -630,7 +632,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
 
     def test_first_restored_action_does_not_discard_later_saved_slots(self):
         with TemporaryDirectory() as directory:
-            self.coordinator = self.mod.ScanCoordinator(self.plugin, state_dir=directory)
+            self.coordinator = self.make_coordinator(state_dir=directory)
             self.deck = type('Deck', (), {'serial_number': lambda self: 'deck-one'})()
             first = self.rendering_action(
                 self.mod.AutomaticStratagem, {'slot': 1, 'color_filter': 'red'})
@@ -643,7 +645,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
                            self.plugin.stratagems, {'A': 'red', 'B': 'blue'})
             self.coordinator.registry.persist(first, session)
 
-            restored = self.mod.ScanCoordinator(self.plugin, state_dir=directory)
+            restored = self.make_coordinator(state_dir=directory)
             self.plugin.scan_coordinator = restored
             first.render = Mock()
             first.on_ready()
@@ -666,7 +668,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
                        self.plugin.stratagems, {'A': 'red'})
         action.displayed = (session.snapshot().revision, 1, 'A')
         settings['color_filter'] = 'blue'
-        with patch.object(self.mod, 'execute_stratagem') as execute:
+        with patch.object(self.host, 'dispatch') as execute:
             action.on_key_down()
             action.on_key_short_up()
         execute.assert_not_called()
@@ -710,7 +712,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
             self.assertTrue(operation.cancel.is_set())
             self.assertEqual(dict(session.snapshot().assignments), {2: 'B'})
             thread.call_args.kwargs['target']()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_deck_disconnect_preserves_other_deck_session(self):
         first_deck = self.deck
@@ -732,7 +734,7 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
 
     def test_returning_to_group_restores_only_matching_binding(self):
         with TemporaryDirectory() as directory:
-            self.coordinator = self.mod.ScanCoordinator(self.plugin, state_dir=directory)
+            self.coordinator = self.make_coordinator(state_dir=directory)
             self.deck = type('Deck', (), {'serial_number': lambda self: 'deck-one'})()
             settings = {'slot': 1, 'color_filter': 'red', 'group': 'red-team'}
             action = self.rendering_action(self.mod.AutomaticStratagem)

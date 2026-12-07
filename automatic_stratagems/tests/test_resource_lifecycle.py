@@ -1,0 +1,75 @@
+from dataclasses import replace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from .action_test_support import ActionTestHarness
+
+
+class ResourceLifecycleTests(ActionTestHarness, TestCase):
+    def test_replaced_catalog_or_missing_dependency_discards_queued_report(self):
+        for failure in (False, True):
+            with self.subTest(dependency_lost=failure):
+                action = self.rendering_action(self.mod.AutomaticStratagem)
+                action.on_ready_called = True
+                action.show_error = Mock()
+                self.coordinator.actions.add(action)
+                queued = []
+                report = {'status': 'matched', 'rows': [{'id': 'A'}]}
+                with patch.object(self.mod.scan_lifecycle, 'run_scan', return_value=report), \
+                     patch.object(self.mod.GLib, 'idle_add', side_effect=lambda cb, *args: queued.append((cb, args))):
+                    self.coordinator.start(action, replace=True)
+                    self.wait_for_input_release()
+                    complete, args = queued.pop()
+                    view = self.coordinator.host.refresh_resources()
+                    changed = replace(view, generation=object())
+                    with patch.object(self.coordinator.host, 'refresh_resources',
+                                      return_value=changed,
+                                      side_effect=self.mod.FeatureUnavailable('Install HELLDIVERS 2') if failure else None):
+                        complete(*args)
+                self.assertNotIn('A', self.coordinator.session(action).snapshot().assignments.values())
+                self.assertNotEqual(self.coordinator.session(action).snapshot().status, 'scanning')
+                self.coordinator.actions.discard(action)
+
+    def test_dependency_loss_during_preparation_prevents_worker_launch(self):
+        action = self.rendering_action(self.mod.AutomaticStratagem)
+        action.on_ready_called = True
+        self.coordinator.actions.add(action)
+        source = self.coordinator.page_flow._operation_image_settings
+        def withdraw(*args):
+            self.coordinator.replace_resources(None, 'Disabled in Store')
+            return source(*args)
+        with patch.object(self.coordinator.page_flow, '_operation_image_settings', side_effect=withdraw), \
+             patch.object(self.mod.scan_lifecycle, 'Thread') as thread:
+            self.coordinator.start(action, replace=True)
+        thread.assert_not_called()
+        self.assertFalse(self.coordinator.operation_lock.locked())
+        self.assertFalse(self.coordinator.active_scans)
+
+    def test_detached_action_cannot_prevent_a_sibling_from_updating(self):
+        bad = self.action()
+        bad.get_is_present.side_effect = RuntimeError('deck was removed')
+        healthy = self.action()
+        with patch.object(self.coordinator, '_attached_actions', return_value=[bad, healthy]):
+            self.coordinator.replace_resources(None, 'Disabled in Store')
+        healthy.show.assert_called_once()
+        self.assertEqual(self.coordinator.resource_error, 'Disabled in Store')
+
+    def test_slot_dispatch_observes_local_lock_and_current_sequence(self):
+        action = self.rendering_action(self.mod.AutomaticStratagem)
+        action.show_error = Mock()
+        session = self.coordinator.session(action)
+        token = session.begin([1])
+        session.finish(token, {'status': 'matched', 'rows': [{'id': 'A'}]}, self.plugin.stratagems)
+        action.displayed = (session.snapshot().revision, 1, 'A')
+        called = []
+        def dispatch(key, sequence):
+            called.append((self.coordinator.operation_lock.locked(), key, tuple(sequence)))
+            return True
+        with patch.object(self.coordinator.host, 'dispatch', side_effect=dispatch):
+            action.on_key_down()
+            action.on_key_short_up()
+            with self.coordinator.operation_lock:
+                action.on_key_down()
+                action.on_key_short_up()
+        self.assertEqual(called, [(True, 'A', ('UP',))])
+        self.assertFalse(self.coordinator.operation_lock.locked())

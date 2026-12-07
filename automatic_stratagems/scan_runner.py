@@ -247,10 +247,16 @@ def _run_owned(command, *, cwd, timeout, cancel_event=None,
     return process.returncode, bytes(stdout), bytes(stderr)
 
 
-def _job_context(flatpak, hard_timeout):
-    if not flatpak:
+def _job_context(required, hard_timeout, owner_id, cache_root):
+    if not required:
         return nullcontext(None)
-    return create_host_job(hard_timeout=hard_timeout)
+    return create_host_job(owner_id=owner_id, base=Path(cache_root) / 'host-jobs',
+                           hard_timeout=hard_timeout)
+
+
+def _child_environment(runtime, upstream_path, owner_id, cache_root):
+    return {**runtime.env, 'HD2_UPSTREAM': str(upstream_path),
+            'HD2_OWNER_ID': owner_id, 'HD2_CACHE_ROOT': str(cache_root)}
 
 
 def _preflight_error(stderr, fallback):
@@ -259,16 +265,17 @@ def _preflight_error(stderr, fallback):
 
 
 def check_scan_setup(root, *, flatpak=None, backend="auto", cancel_event=None,
-                     image_source=None, upstream_path=None):
+                     image_source=None, upstream_path, owner_id, cache_root):
     """Check the child runtime and capture prerequisites without capturing."""
     image_arguments = source_arguments(image_source, defer_trigger=backend == 'auto')
     root = Path(root)
     flatpak = is_flatpak() if flatpak is None else flatpak
     runtime = resolve_scanner_runtime(root, flatpak=flatpak)
+    environment = _child_environment(runtime, upstream_path, owner_id, cache_root)
     code, _, stderr = _run_owned(
         scanner_preflight_command(root, runtime), cwd=root, timeout=15,
         cancel_event=cancel_event, stdout_limit=16 * 1024,
-        stderr_limit=16 * 1024, env=dict(runtime.env))
+        stderr_limit=16 * 1024, env=environment)
     if code:
         raise _preflight_error(
             stderr, "Scanner runtime dependencies are unavailable")
@@ -276,12 +283,10 @@ def check_scan_setup(root, *, flatpak=None, backend="auto", cancel_event=None,
         raise CancelledError()
     with _job_context(flatpak and backend != 'auto' and (
             backend == 'gamescope' or
-            (image_source is not None and image_source.get('trigger') == 'script')), 20) as job:
-        environment = dict(runtime.env)
-        if upstream_path is not None:
-            environment["HD2_UPSTREAM"] = str(upstream_path)
+            (image_source is not None and image_source.get('trigger') == 'script')),
+            20, owner_id, cache_root) as job:
         if job is not None:
-            environment.update(host_job_environment(job))
+            environment = {**environment, **host_job_environment(job)}
         command = [str(runtime.interpreter), "-m",
                    "automatic_stratagems.scanner", "--check-setup",
                    "--capture-backend", backend, *image_arguments]
@@ -338,16 +343,17 @@ def validate_report(report):
 
 
 def run_scan(root, backend="auto", workers=2, *, cancel_event=None, debug_dir=None,
-             image_source=None, upstream_path=None):
+             image_source=None, upstream_path, owner_id, cache_root):
     """Return one validated report after all owned host work has exited."""
     if _cancelled(cancel_event):
         raise CancelledError()
     flatpak = is_flatpak()
     source_options = {"image_source": image_source} if image_source is not None else {}
     check_scan_setup(root, flatpak=flatpak, backend=backend,
-                     cancel_event=cancel_event, upstream_path=upstream_path, **source_options)
+                     cancel_event=cancel_event, upstream_path=upstream_path,
+                     owner_id=owner_id, cache_root=cache_root, **source_options)
     runtime = resolve_scanner_runtime(Path(root), flatpak=flatpak)
-    diagnostic_run = prepare_diagnostic_run(debug_dir) if debug_dir else None
+    diagnostic_run = prepare_diagnostic_run(debug_dir, owner_id) if debug_dir else None
     outcome = "failed"
     try:
         command = scan_command(root, flatpak=flatpak, backend=backend,
@@ -356,10 +362,9 @@ def run_scan(root, backend="auto", workers=2, *, cancel_event=None, debug_dir=No
         with _job_context(
             backend in ('auto', 'gamescope') or
             (flatpak and image_source is not None and
-             image_source.get('trigger') == 'script'), SCAN_TIMEOUT_SECONDS) as job:
-            environment = dict(runtime.env)
-            if upstream_path is not None:
-                environment["HD2_UPSTREAM"] = str(upstream_path)
+             image_source.get('trigger') == 'script'),
+            SCAN_TIMEOUT_SECONDS, owner_id, cache_root) as job:
+            environment = _child_environment(runtime, upstream_path, owner_id, cache_root)
             if job is not None:
                 environment.update(host_job_environment(job))
             code, stdout, stderr = _run_owned(
@@ -383,12 +388,12 @@ def run_scan(root, backend="auto", workers=2, *, cancel_event=None, debug_dir=No
     except BaseException:
         if diagnostic_run is not None:
             try:
-                close_diagnostic_run(diagnostic_run, outcome)
+                close_diagnostic_run(diagnostic_run, outcome, owner_id)
             except Exception:
                 log.warning("Unable to close scanner diagnostics after failure.",
                             exc_info=True)
             try:
-                prune_diagnostics(debug_dir)
+                prune_diagnostics(debug_dir, owner_id)
             except Exception:
                 log.warning("Unable to prune scanner diagnostics after failure.",
                             exc_info=True)
@@ -397,11 +402,11 @@ def run_scan(root, backend="auto", workers=2, *, cancel_event=None, debug_dir=No
         if diagnostic_run is not None:
             close_error = None
             try:
-                close_diagnostic_run(diagnostic_run, outcome)
+                close_diagnostic_run(diagnostic_run, outcome, owner_id)
             except Exception as error:
                 close_error = error
             try:
-                prune_diagnostics(debug_dir)
+                prune_diagnostics(debug_dir, owner_id)
             except Exception:
                 if close_error is None:
                     raise

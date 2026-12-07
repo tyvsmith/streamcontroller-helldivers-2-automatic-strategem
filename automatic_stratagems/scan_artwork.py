@@ -6,7 +6,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 @lru_cache(maxsize=512)
-def icon_color(path):
+def icon_color(path, generation=None):
     with Image.open(path) as source:
         image = source.convert('RGBA')
         hsv = image.convert('RGB').convert('HSV')
@@ -23,18 +23,18 @@ def icon_color(path):
     return counts.most_common(1)[0][0] if counts else None
 
 
-def catalog_colors(root, keys):
+def catalog_colors(root, keys, generation=None):
     colors = {}
     for key in keys:
         try:
-            colors[key] = icon_color(str(Path(root) / 'assets/icons' / (key + '.png')))
+            colors[key] = icon_color(str(Path(root) / 'assets/icons' / (key + '.png')), generation)
         except OSError:
             colors[key] = None
     return colors
 
 
 @lru_cache(maxsize=128)
-def badged_icon(path):
+def badged_icon(path, generation=None):
     with Image.open(path) as source:
         image = source.convert('RGBA')
     size = min(image.size)

@@ -15,8 +15,8 @@ def scan_group(settings):
 class SessionRegistry:
     """Map action contexts to sessions; restore and persist them."""
 
-    def __init__(self, plugin, state_dir=None):
-        self.plugin = plugin
+    def __init__(self, coordinator, state_dir=None):
+        self.coordinator = coordinator
         self.sessions = {}
         self.store = ScanStateStore(state_dir) if state_dir is not None else None
         self.state_errors = {}
@@ -34,9 +34,10 @@ class SessionRegistry:
     def session_for(self, context):
         if context not in self.sessions:
             session = ScanSession()
-            if self.store:
+            view = self.coordinator.resources
+            if self.store and view is not None:
                 try:
-                    session = self.store.load(self.context_identity(context), self.plugin.stratagems)
+                    session = self.store.load(self.context_identity(context), view.stratagems)
                 except (OSError, ValueError) as error:
                     self.state_errors[context] = f'Unable to restore scan state: {error}'
                     log.warning(self.state_errors[context])
@@ -64,7 +65,9 @@ class SessionRegistry:
             log.warning(self.state_errors[context])
 
     def write_state(self, identity, session):
-        colors = catalog_colors(getattr(self.plugin, "upstream_path", self.plugin.PATH), self.plugin.stratagems)
-        lm = getattr(self.plugin, 'lm', None)
-        names = {key: lm.get(f'actions.{key}.name') for key in self.plugin.stratagems} if lm else {}
-        self.store.save(identity, session, self.plugin.stratagems, colors, names)
+        view = self.coordinator.resources
+        if view is None:
+            raise ValueError('HELLDIVERS 2 resources unavailable')
+        colors = catalog_colors(view.root, view.stratagems, view.generation)
+        names = {key: view.locale.get(f'actions.{key}.name') for key in view.stratagems}
+        self.store.save(identity, session, view.stratagems, colors, names)

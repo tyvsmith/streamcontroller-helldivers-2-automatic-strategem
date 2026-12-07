@@ -164,13 +164,17 @@ class SandboxLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.plugin.upstream_path = str(catalog_root())
         self.plugin.stratagems = json.loads(
             (catalog_root() / "assets/data/stratagems.json").read_text())
-        self.plugin.input_lock = CountingLock()
         self.source = self.root / "source.json"
         self.source.write_text('{"keys": {}}')
         self.deck = Deck(self.source)
         self.page = self.deck.active_page
-        self.coordinator = self.mod.ScanCoordinator(
-            self.plugin, state_dir=self.root / "scan-state")
+        owner_id = Path(self.plugin.PATH).name
+        mode = {'net_jslay_helldivers_2': 'embedded',
+                'net_ty_helldivers_2_companion': 'companion'}[owner_id]
+        self.coordinator = self.make_coordinator(
+            state_dir=self.root / "scan-state", cache_root=self.root / "cache",
+            owner_id=owner_id, mode=mode)
+        self.coordinator.operation_lock = CountingLock()
         self.coordinator.enable_temporary_pages(PageManager())
         load_page = self.deck.load_page
 
@@ -227,9 +231,7 @@ class SandboxLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.production_jobs_before = self._production_jobs()
 
     def _production_jobs(self):
-        from automatic_stratagems import host_commands
-
-        root = host_commands._cache_root()
+        root = self.host.config.cache_root / 'host-jobs'
         return {path.name for path in root.iterdir()} if root.exists() else set()
 
     def _cleanup(self):
@@ -244,17 +246,17 @@ class SandboxLifecycleTests(ActionTestHarness, unittest.TestCase):
             while not self.queued.empty():
                 callback, args = self.queued.get_nowait()
                 callback(*args)
-            if not self.plugin.input_lock.locked():
+            if not self.coordinator.operation_lock.locked():
                 break
             time.sleep(.01)
-        self.assertFalse(self.plugin.input_lock.locked(), "scanner input lock was not released")
+        self.assertFalse(self.coordinator.operation_lock.locked(), "scanner input lock was not released")
         for thread in self.threads:
             thread.join(5)
             self.assertFalse(thread.is_alive(), "scanner worker was not reaped")
         while not self.queued.empty():
             callback, args = self.queued.get_nowait()
             callback(*args)
-        self.assertEqual(self.plugin.input_lock.releases, 1)
+        self.assertEqual(self.coordinator.operation_lock.releases, 1)
         self.assertEqual(self._production_jobs(), self.production_jobs_before)
 
     def host_environment(self, scenario):
@@ -276,7 +278,7 @@ class SandboxLifecycleTests(ActionTestHarness, unittest.TestCase):
             "host-cli", "probe", *arguments,
         ]
         base = Path(os.environ[sandbox_support.AUDIT_ENV]).parent / "host-jobs"
-        with host_commands.create_host_job(base=base, hard_timeout=10) as job:
+        with host_commands.create_host_job(base=base, hard_timeout=10, owner_id=self.host.config.owner_id) as job:
             job_path = job.path
             with patch.dict(os.environ, host_commands.host_job_environment(job)):
                 result = capture_command.run_command(
@@ -326,7 +328,7 @@ class SandboxLifecycleTests(ActionTestHarness, unittest.TestCase):
         with patch.dict(os.environ, {
                 sandbox_support.SCENARIO_ENV: "complete"}):
             self.coordinator.start(self.opener)
-            self.assertTrue(self.plugin.input_lock.locked())
+            self.assertTrue(self.coordinator.operation_lock.locked())
             self._drain_until_released()
         generated = Path(self.deck.active_page.json_path)
         self.assertNotEqual(
@@ -367,10 +369,10 @@ class SandboxLifecycleTests(ActionTestHarness, unittest.TestCase):
             )
             self.coordinator.cancel_context(self.coordinator.context(self.opener))
             self.assertTrue(
-                self.plugin.input_lock.locked(),
+                self.coordinator.operation_lock.locked(),
                 "input lock released before host cleanup completed",
             )
-            self.assertEqual(self.plugin.input_lock.releases, 0)
+            self.assertEqual(self.coordinator.operation_lock.releases, 0)
             self._drain_until_released()
         self.assertEqual(self.deck.active_page.json_path, str(self.source))
         self.assertEqual(list((self.root / "temporary-pages").glob("*.json")), [])

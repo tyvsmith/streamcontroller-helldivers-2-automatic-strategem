@@ -77,6 +77,12 @@ class Host:
         self.plugin = types.SimpleNamespace(
             PATH='/plugin', upstream_path='/upstream', stratagems={'A': ['UP'], 'B': ['DOWN']},
             input_lock=InputLock(events), get_settings=lambda: {})
+        self.operation_lock = self.plugin.input_lock
+        self.resources = types.SimpleNamespace(generation='first', root='/upstream',
+                                               stratagems=self.plugin.stratagems)
+        self.host = types.SimpleNamespace(config=types.SimpleNamespace(
+            owner_id='net_ty_helldivers_2_companion', cache_root='/test/cache'))
+        self.current_resources = lambda *args: self.resources
         self.sessions = {}
         self.actions = set()
         self.closed = False
@@ -164,7 +170,7 @@ class ScanLifecycleTestCase(unittest.TestCase):
             self.action, continue_scan=not regenerate,
             on_complete=self.lifecycle._complete_scan_operation)
         operation.bind_plan(self.ops.ScanPlan(
-            context=self.context, session=session, token=token, backend='gamescope',
+            context=self.context, session=session, token=token, resources=self.host.resources, backend='gamescope',
             workers=2, source_snapshot=self.mod.source_identity(self.settings),
             image_source=None, source_action='address', cached_path=cached_path,
             scan_revision=session.snapshot().revision + revision_offset,
@@ -196,7 +202,7 @@ class WorkerTests(ScanLifecycleTestCase):
 
         run.assert_called_once_with(
             '/plugin', backend='gamescope', workers=2, cancel_event=operation.cancel,
-            upstream_path='/upstream')
+            upstream_path='/upstream', owner_id=self.host.host.config.owner_id, cache_root='/test/cache')
         self.assertEqual(self.events, ['queue', 'release'])
         self.assertNotIn(self.context, self.lifecycle.active_scans)
         callback, args = self.queued.pop()
@@ -271,7 +277,7 @@ class WorkerTests(ScanLifecycleTestCase):
             self.lifecycle._run_scan_worker(self.action, operation)
         message = 'Unable to continue scan setup on the main thread'
         check.assert_called_once_with('/plugin', backend='gamescope',
-                                      cancel_event=operation.cancel, upstream_path='/upstream')
+                                      cancel_event=operation.cancel, upstream_path='/upstream', owner_id=self.host.host.config.owner_id, cache_root='/test/cache')
         run.assert_not_called()
         self.assertEqual(self.queued[0][0].func, self.lifecycle._continue_after_preflight)
         self.assertTrue(operation.cancel.is_set())

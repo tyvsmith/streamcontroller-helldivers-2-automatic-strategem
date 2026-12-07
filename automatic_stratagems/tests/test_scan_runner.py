@@ -18,6 +18,7 @@ from PIL import Image
 from automatic_stratagems import scan_diagnostics, scan_runner
 from automatic_stratagems.provision.scanner_runtime import ScannerRuntime
 from automatic_stratagems.scanner import scan_game
+from automatic_stratagems.tests.package_loader import PACKAGE
 
 
 VALID_REPORT = {
@@ -32,6 +33,10 @@ class RunnerTests(unittest.TestCase):
     def setUp(self):
         cache = tempfile.TemporaryDirectory()
         self.addCleanup(cache.cleanup)
+        self.resource_options = dict(upstream_path='/upstream', owner_id=PACKAGE,
+                                     cache_root=Path(cache.name) / PACKAGE)
+        self.child_env = {'HD2_UPSTREAM': '/upstream', 'HD2_OWNER_ID': PACKAGE,
+                          'HD2_CACHE_ROOT': str(self.resource_options['cache_root'])}
         environment = patch.dict(os.environ, {'XDG_CACHE_HOME': cache.name})
         environment.start()
         self.addCleanup(environment.stop)
@@ -49,11 +54,14 @@ class RunnerTests(unittest.TestCase):
                  patch.object(scan_runner, '_run_owned', side_effect=[
                      (0, b'', b''), (0, b'', b''),
                      (0, json.dumps(VALID_REPORT).encode(), b'')]) as child:
-                before = os.environ.get('HD2_UPSTREAM')
-                scan_runner.run_scan('/companion', backend='screenshot', upstream_path='/upstream')
+                before = {k: os.environ.get(k) for k in self.child_env}
+                scan_runner.run_scan('/companion', **self.resource_options, backend='screenshot')
                 self.assertEqual(child.call_args_list[1].kwargs['env']['HD2_UPSTREAM'], '/upstream')
                 self.assertEqual(child.call_args_list[2].kwargs['env']['HD2_UPSTREAM'], '/upstream')
-                self.assertEqual(os.environ.get('HD2_UPSTREAM'), before)
+                for invocation in child.call_args_list:
+                    for key, value in self.child_env.items():
+                        self.assertEqual(invocation.kwargs['env'][key], value)
+                        self.assertEqual(os.environ.get(key), before[key])
                 self.assertEqual(child.call_args.kwargs['cwd'], Path('/companion'))
 
     def test_auto_accepts_only_gamescope_live_metadata_with_screenshot_fallback(self):
@@ -85,7 +93,7 @@ class RunnerTests(unittest.TestCase):
         with patch.object(scan_runner, 'resolve_scanner_runtime', return_value=self.runtime()), \
              patch.object(scan_runner, '_run_owned', return_value=(0, b'', b'')), \
              patch.object(scan_runner, 'create_host_job') as host:
-            scan_runner.check_scan_setup('/repo', flatpak=True, backend='auto',
+            scan_runner.check_scan_setup('/repo', **self.resource_options, flatpak=True, backend='auto',
                                          image_source=source)
         host.assert_not_called()
 
@@ -105,7 +113,7 @@ class RunnerTests(unittest.TestCase):
              patch.object(scan_runner, 'create_host_job', side_effect=job), \
              patch.object(scan_runner, 'host_job_environment', return_value={}), \
              patch.object(scan_runner, '_run_owned', return_value=(0, json.dumps(report).encode(), b'')):
-            result = scan_runner.run_scan('/repo', backend='auto', image_source=source)
+            result = scan_runner.run_scan('/repo', **self.resource_options, backend='auto', image_source=source)
         self.assertEqual(result, report)
         self.assertEqual(events, ['enter', 'exit'])
 
@@ -186,12 +194,12 @@ class RunnerTests(unittest.TestCase):
         with patch.object(scan_runner, 'resolve_scanner_runtime', return_value=runtime), \
              patch.object(scan_runner, '_run_owned', return_value=(0, b'', b'')) as run, \
              patch.object(scan_runner, 'create_host_job') as host:
-            scan_runner.check_scan_setup('/repo', flatpak=True, backend='screenshot', image_source=source)
+            scan_runner.check_scan_setup('/repo', **self.resource_options, flatpak=True, backend='screenshot', image_source=source)
         host.assert_not_called()
         self.assertEqual(run.call_count, 2)
         self.assertIn('--check-setup', run.call_args.args[0])
         self.assertIn('--image-source-kind', run.call_args.args[0])
-        self.assertEqual(run.call_args.kwargs['env'], dict(runtime.env))
+        self.assertEqual(run.call_args.kwargs['env'], {**runtime.env, **self.child_env})
 
     def test_file_scan_validates_metadata_without_host_capture(self):
         source = {'kind': 'file', 'path': '/shared/capture.png'}
@@ -204,14 +212,14 @@ class RunnerTests(unittest.TestCase):
              patch.object(scan_runner, '_run_owned',
                           return_value=(0, json.dumps(report).encode(), b'')), \
              patch.object(scan_runner, 'create_host_job') as host:
-            self.assertEqual(scan_runner.run_scan('/repo', backend='screenshot', image_source=source), report)
+            self.assertEqual(scan_runner.run_scan('/repo', **self.resource_options, backend='screenshot', image_source=source), report)
             host.assert_not_called()
             self.assertEqual(setup.call_args.kwargs['image_source'], source)
             report['source']['fingerprint'] = 'invalid'
             with patch.object(scan_runner, '_run_owned',
                               return_value=(0, json.dumps(report).encode(), b'')):
                 with self.assertRaisesRegex(ValueError, 'image source'):
-                    scan_runner.run_scan('/repo', backend='screenshot', image_source=source)
+                    scan_runner.run_scan('/repo', **self.resource_options, backend='screenshot', image_source=source)
 
     def test_image_source_report_is_bound_to_selected_path(self):
         for kind, configured, reported, accepted in (
@@ -321,7 +329,7 @@ class RunnerTests(unittest.TestCase):
                               stdout_limit or scan_runner.MAX_STDOUT_BYTES), \
                  patch.object(scan_runner, 'MAX_STDERR_BYTES',
                               stderr_limit or scan_runner.MAX_STDERR_BYTES):
-                return scan_runner.run_scan(root, cancel_event=cancel_event)
+                return scan_runner.run_scan(root, **self.resource_options, cancel_event=cancel_event)
 
     def test_partial_is_a_valid_report(self):
         report = dict(VALID_REPORT, status='partial',
@@ -353,7 +361,7 @@ class RunnerTests(unittest.TestCase):
         cancelled.set()
         with patch.object(scan_runner.subprocess, 'Popen') as popen:
             with self.assertRaises(scan_runner.CancelledError):
-                scan_runner.run_scan('/tmp/missing', cancel_event=cancelled)
+                scan_runner.run_scan('/tmp/missing', **self.resource_options, cancel_event=cancelled)
             popen.assert_not_called()
 
     def test_cancellation_terminates_and_reaps_child_process_group(self):
@@ -522,7 +530,7 @@ class RunnerTests(unittest.TestCase):
     def test_missing_interpreter_is_actionable(self):
         with self.assertRaisesRegex(scan_runner.ScanSetupError,
                                     'automatic_stratagems/requirements.txt'):
-            scan_runner.check_scan_setup('/tmp/root-that-does-not-exist', flatpak=False)
+            scan_runner.check_scan_setup('/tmp/root-that-does-not-exist', **self.resource_options, flatpak=False)
 
     def test_preflight_passes_exact_backend_to_capture_child(self):
         runtime = self.runtime(profile='native')
@@ -532,7 +540,7 @@ class RunnerTests(unittest.TestCase):
                               return_value=runtime), \
                  patch.object(scan_runner, '_run_owned',
                               return_value=(0, b'', b'')) as run:
-                scan_runner.check_scan_setup('/tmp/repo', flatpak=False,
+                scan_runner.check_scan_setup('/tmp/repo', **self.resource_options, flatpak=False,
                                              backend=backend)
             self.assertEqual(run.call_args_list[1].args[0][-2:],
                              ['--capture-backend', backend])
@@ -550,11 +558,11 @@ class RunnerTests(unittest.TestCase):
                           return_value=runtime), \
              patch.object(scan_runner, '_run_owned', side_effect=run), \
              patch.dict(os.environ, {'XDG_CACHE_HOME': base}, clear=False):
-            scan_runner.check_scan_setup('/tmp/repo', flatpak=True,
+            scan_runner.check_scan_setup('/tmp/repo', **self.resource_options, flatpak=True,
                                          backend='gamescope')
         self.assertEqual(len(calls), 2)
         self.assertIn('--preflight', calls[0][0])
-        self.assertEqual(calls[0][1]['env'], dict(runtime.env))
+        self.assertEqual(calls[0][1]['env'], {**runtime.env, **self.child_env})
         self.assertIn('--check-setup', calls[1][0])
         self.assertIn('HD2_HOST_JOB_DIRECTORY', calls[1][1]['env'])
         self.assertEqual(calls[1][1]['env']['PYTHONPATH'], '/payload/python')
@@ -564,8 +572,9 @@ class RunnerTests(unittest.TestCase):
         with patch.object(scan_runner, 'create_host_job',
                           return_value=manager) as create:
             self.assertIs(scan_runner._job_context(
-                True, 20), manager)
-        create.assert_called_once_with(hard_timeout=20)
+                True, 20, PACKAGE, self.resource_options['cache_root']), manager)
+        create.assert_called_once_with(owner_id=PACKAGE,
+                                     base=self.resource_options['cache_root'] / 'host-jobs', hard_timeout=20)
 
     def test_preflight_reports_capture_helper_failure(self):
         runtime = self.runtime(profile='native')
@@ -574,7 +583,7 @@ class RunnerTests(unittest.TestCase):
              patch.object(scan_runner, '_run_owned', side_effect=[
                  (0, b'{}', b''), (1, b'', b'Missing capture helper: grim')]):
             with self.assertRaisesRegex(scan_runner.ScanSetupError, 'grim'):
-                scan_runner.check_scan_setup('/tmp/repo', flatpak=False,
+                scan_runner.check_scan_setup('/tmp/repo', **self.resource_options, flatpak=False,
                                              backend='gamescope')
 
     def test_host_capture_preflight_checks_transport_and_capture_helpers(self):
@@ -661,9 +670,9 @@ class RunnerTests(unittest.TestCase):
                      patch.object(scan_runner, 'check_scan_setup'), \
                      patch.object(scan_runner, 'resolve_scanner_runtime', return_value=runtime), \
                      patch.object(scan_runner, 'create_host_job', side_effect=lambda **kw:
-                                  hc.create_host_job(base=Path(base), **kw)), \
+                                  hc.create_host_job(**{**kw, 'base': Path(base)})), \
                      patch.object(scan_runner, '_run_owned', side_effect=run):
-                    scan_runner.run_scan('/tmp/repo', backend=backend)
+                    scan_runner.run_scan('/tmp/repo', **self.resource_options, backend=backend)
                 self.assertEqual(len(seen), 1)
                 self.assertFalse(seen[0].exists())
 
@@ -700,7 +709,7 @@ class RunnerTests(unittest.TestCase):
              patch.object(scan_runner, 'host_job_environment', return_value={
                  'HD2_HOST_JOB_DIRECTORY': '/tmp/owned-job'}), \
              patch.object(scan_runner, '_run_owned', side_effect=run):
-            result = scan_runner.run_scan('/tmp/repo', backend='gamescope')
+            result = scan_runner.run_scan('/tmp/repo', **self.resource_options, backend='gamescope')
         self.assertEqual(result['status'], 'matched')
         self.assertEqual(events, ['job-enter', 'scanner-reaped', 'job-exit'])
 
@@ -724,7 +733,7 @@ class RunnerTests(unittest.TestCase):
 
         def scan():
             try:
-                scan_runner.run_scan('/tmp/repo', backend='gamescope')
+                scan_runner.run_scan('/tmp/repo', **self.resource_options, backend='gamescope')
             except BaseException as error:
                 caught.append(error)
 
@@ -749,13 +758,13 @@ class RunnerTests(unittest.TestCase):
     def test_diagnostics_use_private_owned_run_directory(self):
         with tempfile.TemporaryDirectory() as parent:
             cache = Path(parent) / 'diagnostics'
-            run = scan_runner.prepare_diagnostic_run(cache)
+            run = scan_runner.prepare_diagnostic_run(cache, PACKAGE)
             self.assertEqual(cache.stat().st_mode & 0o777, 0o700)
             self.assertEqual(run.stat().st_mode & 0o777, 0o700)
             marker = json.loads((run / scan_diagnostics.RUN_MARKER).read_text())
-            self.assertEqual(marker['owner'], scan_diagnostics.DIAGNOSTIC_OWNER)
+            self.assertEqual(marker['owner'], PACKAGE)
             self.assertEqual(marker['status'], 'open')
-            scan_runner.close_diagnostic_run(run, 'complete')
+            scan_runner.close_diagnostic_run(run, 'complete', PACKAGE)
             self.assertEqual(json.loads((run / scan_diagnostics.RUN_MARKER).read_text())['status'],
                              'complete')
 
@@ -782,7 +791,7 @@ class RunnerTests(unittest.TestCase):
                               return_value=(returncode, stdout, b'')):
                 cache = Path(parent) / 'diagnostics'
                 with self.assertRaisesRegex(ValueError, expected):
-                    scan_runner.run_scan('/tmp/root', debug_dir=cache)
+                    scan_runner.run_scan('/tmp/root', **self.resource_options, debug_dir=cache)
                 runs = [path for path in cache.iterdir()
                         if path.name.startswith('run-')]
                 self.assertEqual(len(runs), 1)
@@ -792,7 +801,7 @@ class RunnerTests(unittest.TestCase):
     def test_diagnostic_marker_retries_short_writes(self):
         with tempfile.TemporaryDirectory() as parent:
             path = Path(parent) / 'marker.json'
-            value = {'owner': scan_diagnostics.DIAGNOSTIC_OWNER, 'version': 1}
+            value = {'owner': PACKAGE, 'version': 1}
             real_write = scan_diagnostics.os.write
 
             def short_write(descriptor, data):
@@ -806,7 +815,7 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as parent:
             parent = Path(parent)
             path = parent / 'marker.json'
-            original = {'owner': scan_diagnostics.DIAGNOSTIC_OWNER, 'status': 'open'}
+            original = {'owner': PACKAGE, 'status': 'open'}
             scan_diagnostics._write_marker(path, original, create=True)
             real_write = scan_diagnostics.os.write
 
@@ -834,9 +843,9 @@ class RunnerTests(unittest.TestCase):
             link = parent / 'link'
             link.symlink_to(target, target_is_directory=True)
             with self.assertRaisesRegex(ValueError, 'symlink'):
-                scan_runner.prepare_diagnostic_run(link)
+                scan_runner.prepare_diagnostic_run(link, PACKAGE)
             with self.assertRaisesRegex(ValueError, 'not owned'):
-                scan_runner.prepare_diagnostic_run(target)
+                scan_runner.prepare_diagnostic_run(target, PACKAGE)
             self.assertEqual(list(target.iterdir()), [])
 
     def test_diagnostics_reject_fifo_marker_without_reading_it(self):
@@ -846,19 +855,19 @@ class RunnerTests(unittest.TestCase):
             os.mkfifo(cache / scan_diagnostics.CACHE_MARKER)
             with patch.object(Path, 'read_text', side_effect=AssertionError('read FIFO')):
                 with self.assertRaisesRegex(ValueError, 'not owned'):
-                    scan_runner.prepare_diagnostic_run(cache)
+                    scan_runner.prepare_diagnostic_run(cache, PACKAGE)
 
     def test_diagnostic_pruning_preserves_open_and_unowned_directories(self):
         with tempfile.TemporaryDirectory() as parent, \
              patch.object(scan_diagnostics, 'MAX_DIAGNOSTIC_RUNS', 1):
             cache = Path(parent) / 'diagnostics'
-            old = scan_runner.prepare_diagnostic_run(cache)
-            scan_runner.close_diagnostic_run(old, 'complete')
+            old = scan_runner.prepare_diagnostic_run(cache, PACKAGE)
+            scan_runner.close_diagnostic_run(old, 'complete', PACKAGE)
             time.sleep(.01)
-            kept = scan_runner.prepare_diagnostic_run(cache)
+            kept = scan_runner.prepare_diagnostic_run(cache, PACKAGE)
             unrelated = cache / 'unrelated'
             unrelated.mkdir()
-            scan_runner.prune_diagnostics(cache)
+            scan_runner.prune_diagnostics(cache, PACKAGE)
             self.assertFalse(old.exists())
             self.assertTrue(kept.exists())
             self.assertTrue(unrelated.exists())
@@ -867,13 +876,13 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as parent, \
              patch.object(scan_diagnostics, 'MAX_DIAGNOSTIC_RUNS', 1):
             cache = Path(parent) / 'diagnostics'
-            abandoned = scan_runner.prepare_diagnostic_run(cache)
+            abandoned = scan_runner.prepare_diagnostic_run(cache, PACKAGE)
             marker_path = abandoned / scan_diagnostics.RUN_MARKER
             marker = json.loads(marker_path.read_text())
             marker['runner']['pid'] = 2_000_000_000
             scan_diagnostics._write_marker(marker_path, marker)
-            live = scan_runner.prepare_diagnostic_run(cache)
-            scan_runner.prune_diagnostics(cache)
+            live = scan_runner.prepare_diagnostic_run(cache, PACKAGE)
+            scan_runner.prune_diagnostics(cache, PACKAGE)
             self.assertFalse(abandoned.exists())
             self.assertTrue(live.exists())
 
@@ -881,13 +890,13 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as parent, \
              patch.object(scan_diagnostics, 'MAX_DIAGNOSTIC_RUNS', 0):
             cache = Path(parent) / 'diagnostics'
-            run = scan_runner.prepare_diagnostic_run(cache)
+            run = scan_runner.prepare_diagnostic_run(cache, PACKAGE)
             marker_path = run / scan_diagnostics.RUN_MARKER
             marker = json.loads(marker_path.read_text())
             marker['runner'] = {'pid': os.getpid(), 'boot_id': 'malformed',
                                 'start_time': 'not-a-clock-tick'}
             scan_diagnostics._write_marker(marker_path, marker)
-            scan_runner.prune_diagnostics(cache)
+            scan_runner.prune_diagnostics(cache, PACKAGE)
             self.assertTrue(run.exists())
             self.assertEqual(json.loads(marker_path.read_text())['status'], 'open')
 
@@ -895,7 +904,7 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as parent, \
              patch.object(scan_diagnostics, 'MAX_DIAGNOSTIC_RUNS', 0):
             cache = Path(parent) / 'diagnostics'
-            run = scan_runner.prepare_diagnostic_run(cache)
+            run = scan_runner.prepare_diagnostic_run(cache, PACKAGE)
             original_read = Path.read_text
 
             def read(path, *args, **kwargs):
@@ -904,7 +913,7 @@ class RunnerTests(unittest.TestCase):
                 return original_read(path, *args, **kwargs)
 
             with patch.object(Path, 'read_text', read):
-                scan_runner.prune_diagnostics(cache)
+                scan_runner.prune_diagnostics(cache, PACKAGE)
             self.assertTrue(run.exists())
             self.assertEqual(json.loads((run / scan_diagnostics.RUN_MARKER).read_text())['status'],
                              'open')
@@ -922,7 +931,7 @@ class RunnerTests(unittest.TestCase):
              patch.object(scan_runner, 'prune_diagnostics'), \
              patch.object(scan_runner.log, 'warning') as warning:
             with self.assertRaises(scan_runner.CancelledError):
-                scan_runner.run_scan('/tmp/root', debug_dir='/tmp/cache')
+                scan_runner.run_scan('/tmp/root', **self.resource_options, debug_dir='/tmp/cache')
             warning.assert_called_once()
 
     def test_run_scan_manages_diagnostics_through_runner_names(self):
@@ -943,12 +952,12 @@ class RunnerTests(unittest.TestCase):
                  patch.object(scan_runner, 'prune_diagnostics') as prune:
                 cache = Path(parent) / 'diagnostics'
                 try:
-                    scan_runner.run_scan('/tmp/root', debug_dir=cache)
+                    scan_runner.run_scan('/tmp/root', **self.resource_options, debug_dir=cache)
                 except ValueError:
                     self.assertEqual(outcome, 'failed')
-                prepare.assert_called_once_with(cache)
-                close.assert_called_once_with(Path('/tmp/owned-run'), outcome)
-                prune.assert_called_once_with(cache)
+                prepare.assert_called_once_with(cache, PACKAGE)
+                close.assert_called_once_with(Path('/tmp/owned-run'), outcome, PACKAGE)
+                prune.assert_called_once_with(cache, PACKAGE)
 
 
 if __name__ == '__main__':

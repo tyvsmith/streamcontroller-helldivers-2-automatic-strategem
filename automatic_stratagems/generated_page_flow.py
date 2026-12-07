@@ -38,13 +38,14 @@ class GeneratedPageFlow:
     def enable_temporary_pages(self, page_manager):
         self.temporary_pages = TemporaryScanPages(
             self.coordinator.store.directory.parent / 'temporary-pages', page_manager,
-            self.coordinator.store, owner=self.coordinator.plugin)
+            self.coordinator.store, owner=self.coordinator.plugin,
+            owner_id=self.coordinator.host.config.owner_id)
 
     def page_result(self, action, report, colors, *, replace_path=None):
         rows, columns = self.temporary_pages.layout(action.deck_controller)
         result = ScanSession()
         token = result.begin(range(1, rows * columns - 1))
-        result.finish(token, report, self.coordinator.plugin.stratagems, colors)
+        result.finish(token, report, self.coordinator.resources.stratagems, colors)
         if result.snapshot().recognized:
             self.open_temporary(action, result, replace_path=replace_path)
         return result.snapshot()

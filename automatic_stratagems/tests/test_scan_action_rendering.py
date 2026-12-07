@@ -83,7 +83,9 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
         a=self.mod.AutomaticStratagem.__new__(self.mod.AutomaticStratagem)
         a.plugin_base=self.plugin; self.plugin.scan_coordinator=self.coordinator
         self.plugin.lm=Mock(); self.plugin.lm.get.return_value=''
+        self.coordinator.resources = self.host.refresh_resources()
         self.plugin.get_show_labels=lambda:False
+        self.coordinator.resources = self.host.refresh_resources()
         a.deck_controller=self.deck; a.page=self.page
         a.get_settings=lambda:{'slot':1}; a.get_is_present=lambda:True
         a.has_custom_user_asset=lambda:False; a.has_image_control=lambda:True
@@ -95,13 +97,13 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
         token=s.begin([1]); s.finish(token,{'status':'matched','rows':[{'id':'A'}]},self.plugin.stratagems)
         token=s.begin([1]); s.finish(token,{'status':'partial','rows':[{'id':None}]},self.plugin.stratagems)
         token=s.begin([1],replace=True); s.fail(token,'capture failed')
-        with patch.object(self.mod,'badged_icon') as badge, patch.object(self.mod,'execute_stratagem') as execute:
+        with patch.object(self.mod,'badged_icon') as badge, patch.object(self.host, 'dispatch') as execute:
             a.render()
-            badge.assert_called_once_with('/tmp/plugin/assets/icons/A.png')
+            badge.assert_called_once_with('/tmp/plugin/assets/icons/A.png', 'loaded')
             a.on_key_down()
             a.on_key_short_up()
             execute.assert_called_once()
-            self.assertTrue(execute.call_args.kwargs['guard']())
+            self.assertEqual(execute.call_args.args, ('A', ['UP']))
 
     def test_auto_hold_scans_once_without_executing_even_when_empty(self):
         for assigned in (False, True):
@@ -111,7 +113,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
                 token = session.begin([1])
                 session.finish(token, {'status': 'matched', 'rows': [{'id': 'A'}]}, self.plugin.stratagems)
                 action.displayed = (session.snapshot().revision, 1, 'A')
-            with patch.object(self.coordinator, 'start') as scan, patch.object(self.mod, 'execute_stratagem') as execute:
+            with patch.object(self.coordinator, 'start') as scan, patch.object(self.host, 'dispatch') as execute:
                 action.on_key_down()
                 execute.assert_not_called()
                 action.on_key_hold_start()
@@ -147,7 +149,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
                     action.render()
 
                 with patch.object(self.coordinator, 'start') as scan, \
-                     patch.object(self.mod, 'execute_stratagem') as execute:
+                     patch.object(self.host, 'dispatch') as execute:
                     action.on_key_down()
                     action.on_key_short_up()
                 scan.assert_called_once_with(action, replace=True)
@@ -185,7 +187,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
                     session.begin({1: 'any'})
 
                 with patch.object(self.coordinator, 'start') as scan, \
-                     patch.object(self.mod, 'execute_stratagem') as execute:
+                     patch.object(self.host, 'dispatch') as execute:
                     action.on_key_short_up()
                 scan.assert_not_called()
                 execute.assert_not_called()
@@ -199,7 +201,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
         token = session.begin([1])
         session.finish(token, {'status': 'matched', 'rows': [{'id': 'A'}]}, self.plugin.stratagems)
         action.displayed = (session.snapshot().revision, 1, 'A')
-        with patch.object(self.mod, 'execute_stratagem') as execute:
+        with patch.object(self.host, 'dispatch') as execute:
             action.on_key_down()
             token = session.begin([1], replace=True)
             session.finish(token, {'status': 'matched', 'rows': [{'id': 'A'}]}, self.plugin.stratagems)
@@ -215,7 +217,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
         session.finish(token, {'status': 'matched', 'rows': [{'id': 'A'}]},
                        self.plugin.stratagems)
         action.displayed = (session.snapshot().revision, 1, 'A')
-        with patch.object(self.mod, 'execute_stratagem', return_value=False):
+        with patch.object(self.host, 'dispatch', return_value=False):
             action.on_key_down()
             action.on_key_short_up()
         action.show_error.assert_called_once_with(duration=3)
@@ -231,11 +233,11 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
                        self.plugin.stratagems)
         action.displayed = (session.snapshot().revision, 1, 'A')
         action.on_key_down()
-        self.plugin.input_lock.acquire()
-        with patch.object(self.mod, 'execute_stratagem', return_value=False) as execute:
+        self.coordinator.operation_lock.acquire()
+        with patch.object(self.host, 'dispatch', return_value=False) as execute:
             action.on_key_short_up()
-        self.plugin.input_lock.release()
-        execute.assert_called_once()
+        self.coordinator.operation_lock.release()
+        execute.assert_not_called()
         action.show_error.assert_called_once_with(duration=3)
         other.show_error.assert_not_called()
 
@@ -254,7 +256,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
 
         action.on_key_down()
         with patch.object(self.coordinator, 'start') as start, \
-             patch.object(self.mod, 'execute_stratagem') as execute:
+             patch.object(self.host, 'dispatch') as execute:
             action.on_key_short_up()
 
         start.assert_not_called()
@@ -265,6 +267,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
     def test_noninitiating_auto_keeps_assignment_during_scan(self):
         action = self.rendering_action(self.mod.AutomaticStratagem)
         self.plugin.get_show_labels = lambda: False
+        self.coordinator.resources = self.host.refresh_resources()
         session = self.coordinator.session(action)
         token = session.begin([1])
         session.finish(token, {'status': 'matched', 'rows': [{'id': 'A'}]}, self.plugin.stratagems)
@@ -294,7 +297,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
             '/scan-update.png'))
         self.assertTrue(automatic.set_media.call_args.kwargs['media_path'].endswith(
             '/auto-any.png'))
-        self.plugin.input_lock.release()
+        self.coordinator.operation_lock.release()
 
     def test_auto_hold_initiator_animates_while_other_auto_stays_normal(self):
         initiator = self.rendering_action(self.mod.AutomaticStratagem, {'slot': 1})
@@ -310,7 +313,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
         self.assertEqual(initiator.set_media.call_args.kwargs['image'].mode, 'RGBA')
         self.assertTrue(other.set_media.call_args.kwargs['media_path'].endswith(
             '/auto-any.png'))
-        self.plugin.input_lock.release()
+        self.coordinator.operation_lock.release()
 
     def test_loading_owner_survives_worker_finalizer_until_queued_finish(self):
         action = self.rendering_action(self.mod.AutomaticStratagemScanner)
@@ -379,7 +382,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
         other.show_error.assert_not_called()
         first.show_error.assert_not_called()
         second.show_error.assert_not_called()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_unknown_slot_badges_but_filtered_and_complete_empty_slots_do_not(self):
         action = self.rendering_action(self.mod.AutomaticStratagem, {'slot': 1})
@@ -482,7 +485,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
         self.assertIsNotNone(source.latest_report())
         self.assertFalse(any(self.coordinator.session(scan).snapshot().assignments.values()))
         self.assertEqual(separate.snapshot(), before)
-        restored = self.mod.ScanCoordinator(self.plugin, state_dir=root / 'scan-state').session(launcher)
+        restored = self.make_coordinator(state_dir=root / 'scan-state').session(launcher)
         self.assertEqual(restored.snapshot().assignments[1], 'A')
         self.assertIsNotNone(restored.latest_report())
 
@@ -505,13 +508,13 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
              patch.object(self.mod.scan_lifecycle.GLib, 'idle_add', side_effect=lambda f, *args: f(*args)):
             self.coordinator.start(action, replace=True)
             self.coordinator.clear(action)
-            self.assertTrue(self.plugin.input_lock.locked())
+            self.assertTrue(self.coordinator.operation_lock.locked())
             thread.call_args.kwargs['target']()
         session = self.coordinator.session(action)
         self.assertEqual(session.snapshot().status, 'idle')
         self.assertFalse(any(session.snapshot().assignments.values()))
         self.assertIsNone(session.latest_report())
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
 
 
@@ -569,7 +572,9 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
     def test_assignment_replaces_auto_artwork_and_slot_number(self):
         action = self.rendering_action(self.mod.AutomaticStratagem)
         self.plugin.get_show_labels = lambda: True
+        self.coordinator.resources = self.host.refresh_resources()
         self.plugin.lm = Mock()
+        self.coordinator.resources = self.host.refresh_resources()
         self.plugin.lm.get.return_value = 'Stratagem'
         action.render()
         session = self.coordinator.session(action)
@@ -632,6 +637,7 @@ if __name__ == '__main__':
 
     def test_loading_stops_before_assigned_icon_is_restored(self):
         self.plugin.get_show_labels = lambda: False
+        self.coordinator.resources = self.host.refresh_resources()
         action = self.rendering_action(self.mod.AutomaticStratagem)
         session = self.coordinator.session(action)
         token = session.begin([1])

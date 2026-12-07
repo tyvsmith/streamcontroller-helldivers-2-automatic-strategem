@@ -20,7 +20,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             with patch.object(self.mod.scan_lifecycle, 'Thread') as thread:
                 self.coordinator.start(self.action())
                 thread.assert_not_called()
-            self.assertFalse(self.plugin.input_lock.locked())
+            self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_disabled_buttons_preserve_assignments_and_block_execution_and_clear(self):
         action = self.rendering_action(self.mod.AutomaticStratagem)
@@ -31,7 +31,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         action.on_key_down()
         self.plugin.get_settings = lambda: {}
         self.coordinator.settings_changed()
-        with patch.object(self.mod, 'execute_stratagem') as execute:
+        with patch.object(self.host, 'dispatch') as execute:
             action.on_key_short_up()
             execute.assert_not_called()
         self.coordinator.clear(action)
@@ -55,13 +55,13 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
              patch.object(self.mod.scan_lifecycle.GLib, 'idle_add', side_effect=lambda f,*args:f(*args)):
             self.coordinator.start(action, replace=True)
             worker = thread.call_args.kwargs['target']
-            self.assertTrue(self.plugin.input_lock.locked())
+            self.assertTrue(self.coordinator.operation_lock.locked())
             self.plugin.get_settings = lambda: {}
             self.coordinator.settings_changed()
-            self.assertTrue(self.plugin.input_lock.locked())
+            self.assertTrue(self.coordinator.operation_lock.locked())
             self.plugin.get_settings = lambda: {'automatic_stratagems_enabled': True}
             worker()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertNotIn('A', session.snapshot().assignments.values())
 
     def test_sessions_are_scoped_to_deck_page_and_group(self):
@@ -76,13 +76,13 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.assertFalse(s.finish(token,{'status':'matched','rows':[{'id':'A'}]},self.plugin.stratagems))
 
     def test_busy_input_does_not_launch_scanner(self):
-        a=self.action(); other=self.action(); self.plugin.input_lock.acquire()
+        a=self.action(); other=self.action(); self.coordinator.operation_lock.acquire()
         with patch.object(self.mod.scan_lifecycle,'Thread') as thread:
             self.coordinator.start(a)
             thread.assert_not_called()
         a.show_error.assert_called_once_with(duration=3)
         other.show_error.assert_not_called()
-        self.plugin.input_lock.release()
+        self.coordinator.operation_lock.release()
 
     def test_active_session_rejection_marks_only_initiator_busy(self):
         action = self.action()
@@ -96,7 +96,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         thread.assert_not_called()
         action.show_error.assert_called_once_with(duration=3)
         other.show_error.assert_not_called()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_setup_failures_release_input_and_allow_a_later_scan(self):
         action = self.action()
@@ -104,21 +104,21 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.coordinator.actions.add(slot)
         action.get_settings.side_effect = ValueError('invalid action settings')
         self.coordinator.start(action)
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
         action.get_settings.side_effect = None
         action.get_settings.return_value = {'slot': 1}
         with patch.object(self.mod.scan_lifecycle, 'Thread') as thread:
             self.coordinator.start(action)
         thread.assert_called_once()
-        self.assertTrue(self.plugin.input_lock.locked())
-        self.plugin.input_lock.release()
+        self.assertTrue(self.coordinator.operation_lock.locked())
+        self.coordinator.operation_lock.release()
 
     def test_persistence_failure_after_begin_releases_input(self):
         action = self.action()
         with patch.object(self.coordinator.registry, 'persist', side_effect=RuntimeError('write failed')):
             self.coordinator.start(action)
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertNotEqual(self.coordinator.session(action).snapshot().status, 'scanning')
 
     def test_thread_start_failure_releases_input(self):
@@ -127,7 +127,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         thread.start.side_effect = RuntimeError('thread unavailable')
         with patch.object(self.mod.scan_lifecycle, 'Thread', return_value=thread):
             self.coordinator.start(action)
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertEqual(self.coordinator.session(action).snapshot().status, 'failed')
 
     def test_failed_main_context_queue_cancels_without_worker_render(self):
@@ -141,7 +141,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             self.coordinator.start(action, replace=True)
             action.render.reset_mock()
             thread.call_args.kwargs['target']()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertEqual(self.coordinator.session(action).snapshot().status, 'idle')
         action.render.assert_not_called()
 
@@ -225,7 +225,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
                     time.sleep(.01)
                 self.assertTrue(child_pid.exists())
                 self.assertTrue(self.coordinator.shutdown())
-                self.assertFalse(self.plugin.input_lock.locked())
+                self.assertFalse(self.coordinator.operation_lock.locked())
                 with patch.object(self.mod.scan_lifecycle, 'Thread') as thread:
                     self.coordinator.start(action, replace=True)
                 thread.assert_not_called()
@@ -240,7 +240,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
                        self.plugin.stratagems)
         action.displayed = (session.snapshot().revision, 1, 'A')
         self.coordinator.shutdown()
-        with patch.object(self.mod, 'execute_stratagem') as execute:
+        with patch.object(self.host, 'dispatch') as execute:
             action.on_key_down()
             action.on_key_short_up()
         execute.assert_not_called()
@@ -272,7 +272,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             setup.join(3)
         self.assertFalse(setup.is_alive())
         scanner_thread.start.assert_not_called()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_shutdown_waits_for_blocked_setup_to_abort(self):
         action = self.rendering_action(self.mod.AutomaticStratagem)
@@ -306,7 +306,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             shutdown.join(3)
         self.assertEqual(result, [True])
         scanner_thread.start.assert_not_called()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_disable_after_worker_exit_rejects_queued_completion_after_reenable(self):
         action = self.rendering_action(self.mod.AutomaticStratagem)
@@ -337,14 +337,14 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         a.has_label_controls=lambda:[True]*3
         a.displayed=None
         s=self.coordinator.session(a); t=s.begin([1]); s.finish(t,{'status':'matched','rows':[{'id':'A'}]},self.plugin.stratagems)
-        with patch.object(self.mod,'execute_stratagem') as execute:
+        with patch.object(self.host, 'dispatch') as execute:
             a.on_key_down(); a.on_key_short_up(); execute.assert_not_called()
             a.displayed=(s.snapshot().revision,1,'A'); a.on_key_down(); a.on_key_short_up()
-            self.assertEqual(execute.call_args.args,(self.plugin,'A',['UP']))
-            guard=execute.call_args.kwargs['guard']
-            self.assertTrue(guard())
+            self.assertEqual(execute.call_args.args, ('A', ['UP']))
+            a.on_key_down()
             s.cancel()
-            self.assertFalse(guard())
+            a.on_key_short_up()
+            execute.assert_called_once()
 
     def test_host_update_forces_redraw_of_same_snapshot(self):
         a=self.mod.AutomaticStratagem.__new__(self.mod.AutomaticStratagem)
@@ -356,7 +356,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
     def test_scan_completion_updates_slots_and_releases_input(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.coordinator = self.mod.ScanCoordinator(self.plugin, state_dir=directory.name)
+        self.coordinator = self.make_coordinator(state_dir=directory.name)
         self.deck = type('Deck', (), {'serial_number': lambda self: 'deck-one'})()
         a=self.action()
         a.get_settings.return_value={'capture_backend':'gamescope'}
@@ -370,9 +370,10 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             thread.side_effect=lambda **kw: types.SimpleNamespace(start=kw['target'])
             self.coordinator.start(a)
             scan.assert_called_once_with('/tmp/plugin', backend='gamescope', workers=2,
-                                         cancel_event=ANY, upstream_path='/tmp/plugin')
+                                         cancel_event=ANY, upstream_path=Path('/tmp/plugin'),
+                                         owner_id=self.host.config.owner_id, cache_root=self.host.config.cache_root)
         self.assertEqual(self.coordinator.session(a).snapshot().assignments[1],'A')
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertEqual(slot.render.call_count,2)
         saved = json.loads(self.coordinator.store.path(self.coordinator.identity(a)).read_text())
         self.assertEqual(saved['slots']['1']['id'], 'A')
@@ -392,7 +393,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             self.coordinator.start(a)
         self.assertEqual(s.snapshot().status,'failed')
         self.assertEqual(s.snapshot().assignments[1],'A')
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_image_report_is_validated_without_persisting_history(self):
         action, root = self.temporary_setup()
@@ -423,7 +424,8 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
 
         scan.assert_called_once_with(
             self.plugin.PATH, backend='screenshot', workers=2,
-            cancel_event=ANY, upstream_path='/tmp/plugin',
+            cancel_event=ANY, upstream_path=Path('/tmp/plugin'),
+                                         owner_id=self.host.config.owner_id, cache_root=self.host.config.cache_root,
             image_source={'kind': 'folder', 'path': str(root / 'captures'),
                           'trigger': 'hotkey', 'hotkey': 'KEY_F12',
                           'script': '', 'delete_after_scan': True,
@@ -460,7 +462,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
 
         self.assertNotIn('image_source_last_fingerprint', settings)
         self.assertEqual(list((root / 'temporary-pages').glob('*.json')), [])
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_image_result_outside_selected_path_is_rejected(self):
         action, root = self.temporary_setup()
@@ -499,7 +501,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
                 error=self.mod.scan_lifecycle.ScanSetupError('Scanner Python is missing'))
 
         ensure.assert_called_once_with(
-            self.plugin.PATH, {'automatic_stratagems_enabled': True})
+            self.plugin.PATH, {'automatic_stratagems_enabled': True}, config=self.host.config)
         message = self.coordinator.session(action).snapshot().message
         self.assertIn('prepared', message)
         self.assertIn('again', message)
@@ -569,7 +571,7 @@ class ActionEntryExitTests(ActionTestHarness, unittest.TestCase):
         start.assert_not_called()
         action.show_error.assert_called_once_with(duration=3)
         self.assertEqual(session.snapshot().status, 'scanning')
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_tapping_an_empty_slot_while_disabled_does_nothing(self):
         action, _ = self.pressed_slot()
@@ -609,7 +611,7 @@ class ActionEntryExitTests(ActionTestHarness, unittest.TestCase):
             action.on_key_short_up()
         start.assert_not_called()
         action.show_error.assert_called_once_with(duration=3)
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
 
 class ActionSlotCapacityTests(ActionTestHarness, unittest.TestCase):
@@ -642,7 +644,7 @@ class ActionSlotCapacityTests(ActionTestHarness, unittest.TestCase):
         self.assertEqual((snapshot.status, snapshot.message),
                          ('failed', '1 stratagem did not fit; add more Automatic slots'))
         scanner.show_error.assert_called_with(duration=3)
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_no_present_slot_fails_before_capture_and_clears_nothing(self):
         session, scanner = self.slots(False, False)
@@ -654,7 +656,7 @@ class ActionSlotCapacityTests(ActionTestHarness, unittest.TestCase):
         self.assertEqual((snapshot.status, snapshot.message), (
             'failed', 'No Automatic slots to fill; add Automatic Stratagem buttons'))
         scanner.show_error.assert_called_once_with(duration=3)
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
 
 if __name__ == '__main__':

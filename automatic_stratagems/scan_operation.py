@@ -24,6 +24,7 @@ class ScanPlan:
     token: int
     backend: str
     workers: int
+    resources: object
     source_snapshot: object
     image_source: object
     source_action: object

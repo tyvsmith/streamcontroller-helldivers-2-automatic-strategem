@@ -20,7 +20,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
     def test_persistent_session_restores_on_new_controller(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as directory:
-            self.coordinator = self.mod.ScanCoordinator(self.plugin, state_dir=directory)
+            self.coordinator = self.make_coordinator(state_dir=directory)
             # Controllers are identity-keyed, like the host's DeckController.
             self.deck = type('Deck', (), {'serial_number': lambda self: 'deck-one'})()
             a = self.action()
@@ -33,13 +33,13 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
             restored = self.coordinator.session(a).snapshot()
             self.assertEqual(restored.assignments[1], 'A')
             self.assertEqual(restored.status, 'ready')
-            other = self.mod.ScanCoordinator(self.plugin, state_dir=directory)
+            other = self.make_coordinator(state_dir=directory)
             self.assertEqual(other.session(a).snapshot().assignments[1], 'A')
 
     def test_corrupt_state_does_not_break_action(self):
         from tempfile import TemporaryDirectory
         with TemporaryDirectory() as directory:
-            self.coordinator = self.mod.ScanCoordinator(self.plugin, state_dir=directory)
+            self.coordinator = self.make_coordinator(state_dir=directory)
             self.deck = type('Deck', (), {'serial_number': lambda self: 'deck-one'})()
             a = self.action()
             self.coordinator.store.path(self.coordinator.identity(a)).write_text('{')
@@ -48,7 +48,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
 
     def test_storage_failure_preserves_live_assignments(self):
         with TemporaryDirectory() as directory:
-            self.coordinator = self.mod.ScanCoordinator(self.plugin, state_dir=directory)
+            self.coordinator = self.make_coordinator(state_dir=directory)
             self.deck = type('Deck', (), {'serial_number': lambda self: 'deck-one'})()
             a = self.action()
             session = self.coordinator.session(a)
@@ -84,7 +84,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         self.assertEqual(len(loaded.assignments), 13)
         identity = dict(deck='deck-one', page=path, group='HD2')
         self.assertTrue(self.coordinator.store.path(identity).exists())
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_page_openers_have_independent_caches_across_restart_and_delete(self):
         first, root = self.temporary_setup()
@@ -105,7 +105,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         self.assertEqual(self.coordinator.cached_page(first), first_path)
         self.assertEqual(self.coordinator.cached_page(second), second_path)
         manager = self.coordinator.temporary_pages.manager
-        restarted = self.mod.ScanCoordinator(self.plugin, state_dir=root / 'scan-state')
+        restarted = self.make_coordinator(state_dir=root / 'scan-state')
         restarted.enable_temporary_pages(manager)
         self.coordinator = restarted
         self.plugin.scan_coordinator = restarted
@@ -189,13 +189,13 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         back = self.action(); back.page = types.SimpleNamespace(json_path=path)
         back.get_settings.return_value = {'group': 'HD2'}
         self.coordinator.back(back)
-        self.plugin.input_lock.acquire()
+        self.coordinator.operation_lock.acquire()
         try:
             with patch.object(self.mod.scan_lifecycle, 'Thread') as thread:
                 self.coordinator.start(action, replace=True, regenerate=True)
             thread.assert_not_called()
         finally:
-            self.plugin.input_lock.release()
+            self.coordinator.operation_lock.release()
         self.assertEqual(self.coordinator.cached_page(action), path)
         self.assertTrue(Path(path).exists())
 
@@ -225,7 +225,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         self.assertTrue(Path(path).exists())
         self.assertEqual(state.read_bytes(), before)
         self.assertEqual(action._scan_attempt.status, 'failed')
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_regenerate_orders_preflight_delete_then_capture(self):
         action, _ = self.temporary_setup()
@@ -374,7 +374,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         self.assertFalse(Path(old_path).exists())
         self.assertNotEqual(self.deck.active_page.json_path, old_path)
         self.assertNotIn('image_source_last_fingerprint', action.get_settings())
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_image_replacement_discard_failure_restores_old_cache_only(self):
         action, root = self.temporary_setup()
@@ -448,7 +448,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
             self.coordinator.sessions[(self.deck, old_path, 'HD2')].snapshot(),
             old_snapshot)
         self.assertNotIn('image_source_last_fingerprint', settings)
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_image_no_detections_keeps_cached_page_without_history(self):
         action, root = self.temporary_setup()
@@ -559,7 +559,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
 
         thread.assert_not_called()
         run.assert_not_called()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_auto_gamescope_report_keeps_screenshot_metadata_empty(self):
         action, root = self.temporary_setup()
@@ -652,7 +652,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
 
         scan.assert_not_called()
         self.assertTrue(Path(path).exists())
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_cancelled_regenerate_releases_lock_once_before_late_gtk_callback(self):
         class CountingLock:
@@ -678,7 +678,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         back.get_settings.return_value = {'group': 'HD2'}
         self.coordinator.back(back)
         lock = CountingLock()
-        self.plugin.input_lock = lock
+        self.coordinator.operation_lock = lock
         queued = []
 
         with patch.object(self.mod.scan_lifecycle, 'check_scan_setup'), \
@@ -719,9 +719,9 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
                 self.wait_for_queue(queued)
                 deadline = time.monotonic() + .5
                 while (time.monotonic() < deadline
-                       and self.plugin.input_lock.locked()):
+                       and self.coordinator.operation_lock.locked()):
                     time.sleep(.01)
-                self.assertFalse(self.plugin.input_lock.locked())
+                self.assertFalse(self.coordinator.operation_lock.locked())
                 scan.assert_not_called()
         finally:
             self.coordinator.cancel_context(self.coordinator.context(action))
@@ -802,7 +802,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         action.show_error.assert_called()
         self.synchronous_scan(action, {'status': 'partial', 'rows': [{'id': None}]})
         self.assertEqual(list((root / 'temporary-pages').glob('*.json')), [])
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_page_opener_last_attempt_isolated_from_source_and_other_opener(self):
         _, root = self.temporary_setup()
@@ -881,7 +881,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         _, _ = self.temporary_setup()
         action = self.real_page_opener()
         other = self.real_page_opener('3x1')
-        other._scan_attempt = self.mod.ScanAttempt(1, 'failed', 'other failed')
+        other._scan_attempt = self.mod.scan_lifecycle.page_attempts.ScanAttempt(1, 'failed', 'other failed')
         other_attempt = other._scan_attempt
         queued = []
         reports = [
@@ -938,7 +938,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         self.assertEqual(self.coordinator.session(action).snapshot().status, 'idle')
         self.assertEqual(len(list((root / 'scan-state').glob('*.json'))), 0)
         self.assertEqual(list((root / 'temporary-pages').glob('*.json')), [])
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_scan_again_updates_temporary_page_without_creating_another(self):
         launcher, root = self.temporary_setup()
@@ -1001,7 +1001,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
             'script': '', 'delete_after_scan': True,
             'previous_fingerprint': None, 'allow_rescan': True})
         self.assertEqual(self.coordinator.session(scan).snapshot().assignments[1], 'A')
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_generated_scan_does_not_persist_report_history(self):
         _, root = self.temporary_setup()
@@ -1060,7 +1060,8 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
 
         scan.assert_called_once_with(
             self.plugin.PATH, backend='screenshot', workers=2, cancel_event=ANY,
-            upstream_path=self.plugin.upstream_path,
+            upstream_path=Path(self.plugin.upstream_path),
+            owner_id=self.host.config.owner_id, cache_root=self.host.config.cache_root,
             image_source={'kind': 'folder', 'path': str(root),
                           'trigger': 'hotkey', 'hotkey': 'KEY_F12',
                           'script': '', 'delete_after_scan': True,
@@ -1088,7 +1089,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
 
         thread.assert_not_called()
         scan.assert_not_called()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_generated_auto_rejects_marker_and_scanner_source_mismatch(self):
         launcher, _ = self.temporary_setup()
@@ -1109,7 +1110,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
 
         thread.assert_not_called()
         scan.assert_not_called()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_generated_scan_rejects_backend_edits(self):
         action, root = self.temporary_setup()
@@ -1134,14 +1135,14 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
              patch.object(self.mod.scan_lifecycle, 'run_scan', return_value=report), \
              patch.object(self.mod.scan_lifecycle.GLib, 'idle_add', side_effect=lambda f, *args: f(*args)):
             self.coordinator.start(scan)
-            self.assertTrue(self.plugin.input_lock.locked())
+            self.assertTrue(self.coordinator.operation_lock.locked())
             back = self.action()
             back.page = scan.page
             back.get_settings.return_value = {'group': 'HD2'}
             self.coordinator.back(back)
             self.assertEqual(self.deck.active_page.json_path, self.page.json_path)
             thread.call_args.kwargs['target']()
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertTrue(Path(path).exists())
         self.assertEqual(len(list((root / 'scan-state').glob('*.json'))), 1)
         saved_pages = {json.loads(saved.read_text())['context']['page']
@@ -1159,7 +1160,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
             thread.call_args.kwargs['target']()
         self.assertEqual(self.deck.active_page.json_path, self.page.json_path)
         self.assertEqual(list((root / 'temporary-pages').glob('*.json')), [])
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def test_missing_cached_page_always_starts_a_fresh_scan(self):
         launcher, root = self.temporary_setup()
@@ -1174,7 +1175,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
             self.coordinator.start(launcher)
             thread.assert_called_once()
         self.assertEqual(self.deck.active_page.json_path, self.page.json_path)
-        self.plugin.input_lock.release()
+        self.coordinator.operation_lock.release()
 
     def test_temporary_scan_stays_local_and_source_survives_restart(self):
         launcher, root = self.temporary_setup()
@@ -1194,7 +1195,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         back = self.action(); back.page = scan.page
         back.get_settings.return_value = {'group': 'HD2'}
         self.coordinator.back(back)
-        other = self.mod.ScanCoordinator(self.plugin, state_dir=root/'scan-state')
+        other = self.make_coordinator(state_dir=root/'scan-state')
         restored = other.session(launcher)
         self.assertEqual(restored.snapshot().assignments[1], 'A')
         self.assertEqual(restored.latest_report()['rows'], [{'id': 'A'}, {'id': None}])
@@ -1239,7 +1240,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
             thread.assert_called_once()
         self.assertEqual(source.snapshot().status, 'scanning')
         self.assertEqual(self.deck.active_page.json_path, self.page.json_path)
-        self.plugin.input_lock.release()
+        self.coordinator.operation_lock.release()
 
     def test_cached_page_open_failure_preserves_source_assignments(self):
         launcher, root = self.temporary_setup()
@@ -1260,7 +1261,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
                 self.coordinator.open_cached_page(launcher)
         self.assertEqual(dict(source.snapshot().assignments), {1: 'A'})
         self.assertEqual(source.snapshot().status, 'ready')
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertEqual(list((root/'temporary-pages').glob('*.json')), [Path(path)])
         self.assertEqual(self.coordinator.store.path(
             dict(deck='deck-one', page=path, group='HD2')).read_bytes(), cached_state)
@@ -1366,7 +1367,7 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         cached_identity = dict(deck='deck-one', page=path, group='HD2')
         cached_state_path = self.coordinator.store.path(cached_identity)
         cached_before = cached_state_path.read_bytes()
-        restarted = self.mod.ScanCoordinator(self.plugin, state_dir=root / 'scan-state')
+        restarted = self.make_coordinator(state_dir=root / 'scan-state')
         restarted.enable_temporary_pages(manager)
         self.coordinator = restarted
         self.plugin.scan_coordinator = restarted

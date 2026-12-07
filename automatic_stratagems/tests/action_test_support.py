@@ -18,19 +18,36 @@ class ActionTestHarness:
         gi.GLib = Mock(); gi.Adw = Mock(); gi.Gtk = Mock(); gi.Gio = Mock()
         bases = types.ModuleType('src.backend.PluginManager.InputBases')
         bases.KeyAction = type('KeyAction', (), {})
-        execution = types.ModuleType(plugin_module('stratagem_execution'))
-        execution.execute_stratagem = Mock()
-        with patch.dict(sys.modules, {'gi.repository':gi, 'src.backend.PluginManager.InputBases':bases,
-                                     execution.__name__:execution, 'loguru':types.SimpleNamespace(logger=Mock())}):
+        with patch.dict(sys.modules, {'gi.repository': gi, 'src.backend.PluginManager.InputBases': bases,
+                                     'loguru': types.SimpleNamespace(logger=Mock())}):
             cls.mod = importlib.import_module(plugin_module('automatic_stratagems.scan_actions'))
 
     def setUp(self):
         self.plugin_settings = {'automatic_stratagems_enabled': True}
-        self.plugin = types.SimpleNamespace(input_lock=threading.Lock(), stratagems={'A':['UP']},
-                                           PATH='/tmp/plugin', upstream_path='/tmp/plugin', upstream_ready=True,
-                                           refresh_upstream=lambda: True, message='Ready', get_settings=lambda:dict(self.plugin_settings))
-        self.coordinator = self.mod.ScanCoordinator(self.plugin)
+        self.plugin = types.SimpleNamespace(
+            stratagems={'A': ['UP']}, PATH='/tmp/plugin', upstream_path='/tmp/plugin',
+            lm={}, get_show_labels=lambda: False,
+            get_settings=lambda: dict(self.plugin_settings))
+        self.coordinator = self.make_coordinator()
         self.deck = object(); self.page = types.SimpleNamespace(json_path='/tmp/HD2.json')
+
+    def make_coordinator(self, state_dir=None, *, owner_id='net_ty_helldivers_2_companion',
+                         cache_root=None, mode='embedded'):
+        contract = importlib.import_module(plugin_module('automatic_stratagems.host'))
+        cache = TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        config = contract.FeatureConfig(owner_id, Path(self.plugin.PATH), Path(state_dir or cache.name),
+                                        Path(cache_root or cache.name), mode)
+        self.host = types.SimpleNamespace(config=config, dispatch=Mock(return_value=True))
+        self.host.refresh_resources = lambda: contract.ResourceView(
+            'loaded', Path(self.plugin.upstream_path), self.plugin.stratagems,
+            self.plugin.lm, self.plugin.get_show_labels())
+        coordinator = self.mod.ScanCoordinator(self.plugin, state_dir, host=self.host)
+        coordinator.replace_resources(self.host.refresh_resources(), None)
+        self.plugin.scan_coordinator = coordinator
+        self.plugin._automatic_integration = types.SimpleNamespace(
+            resources_changed=Mock(), host=self.host)
+        return coordinator
 
     def action(self):
         a = Mock()
@@ -47,9 +64,9 @@ class ActionTestHarness:
 
     def wait_for_input_release(self):
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline and self.plugin.input_lock.locked():
+        while time.monotonic() < deadline and self.coordinator.operation_lock.locked():
             time.sleep(.01)
-        self.assertFalse(self.plugin.input_lock.locked())
+        self.assertFalse(self.coordinator.operation_lock.locked())
 
     def wait_for_queue(self, queued):
         deadline = time.monotonic() + 3
@@ -124,7 +141,7 @@ class ActionTestHarness:
         source.write_text('{"keys": {}}')
         self.page = types.SimpleNamespace(json_path=str(source))
         self.deck = Deck(source)
-        self.coordinator = self.mod.ScanCoordinator(self.plugin, state_dir=root / 'scan-state')
+        self.coordinator = self.make_coordinator(state_dir=root / 'scan-state')
         self.coordinator.enable_temporary_pages(PageManager())
         load = self.deck.load_page
         def switch(page):

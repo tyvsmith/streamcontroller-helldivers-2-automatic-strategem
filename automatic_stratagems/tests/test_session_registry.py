@@ -27,7 +27,8 @@ class SessionRegistryTests(unittest.TestCase):
 
     def setUp(self):
         self.plugin = types.SimpleNamespace(
-            PATH='/tmp/plugin', stratagems={'A': ['UP']})
+            root='/tmp/plugin', stratagems={'A': ['UP']}, generation='first', locale={})
+        self.coordinator = types.SimpleNamespace(resources=self.plugin)
         self.deck = Deck()
 
     def action(self, settings=None, page='/tmp/HD2.json', deck=None):
@@ -40,7 +41,7 @@ class SessionRegistryTests(unittest.TestCase):
     def stored_registry(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        return self.mod.SessionRegistry(self.plugin, state_dir=directory.name)
+        return self.mod.SessionRegistry(self.coordinator, state_dir=directory.name)
 
     def matched(self, session):
         token = session.begin([1])
@@ -49,7 +50,7 @@ class SessionRegistryTests(unittest.TestCase):
         return session
 
     def test_context_is_the_deck_page_and_trimmed_group(self):
-        registry = self.mod.SessionRegistry(self.plugin)
+        registry = self.mod.SessionRegistry(self.coordinator)
         for settings, group in (({'group': ' HD2 '}, 'HD2'), ({}, 'default'),
                                 ({'group': '  '}, 'default')):
             with self.subTest(settings=settings):
@@ -57,7 +58,7 @@ class SessionRegistryTests(unittest.TestCase):
                                  (self.deck, '/tmp/HD2.json', group))
 
     def test_identity_uses_the_serial_absolute_page_and_group(self):
-        registry = self.mod.SessionRegistry(self.plugin)
+        registry = self.mod.SessionRegistry(self.coordinator)
         action = self.action(page='pages/HD2.json')
         expected = dict(deck='deck-one', page=str(Path('pages/HD2.json').absolute()),
                         group='HD2')
@@ -65,7 +66,7 @@ class SessionRegistryTests(unittest.TestCase):
         self.assertEqual(registry.context_identity(registry.context(action)), expected)
 
     def test_identity_requires_a_deck_serial(self):
-        registry = self.mod.SessionRegistry(self.plugin)
+        registry = self.mod.SessionRegistry(self.coordinator)
         for serial in ('', None):
             action = self.action(deck=Deck(serial))
             with self.subTest(serial=serial):
@@ -75,7 +76,7 @@ class SessionRegistryTests(unittest.TestCase):
                     registry.context_identity(registry.context(action))
 
     def test_each_context_has_one_session_without_a_store(self):
-        registry = self.mod.SessionRegistry(self.plugin)
+        registry = self.mod.SessionRegistry(self.coordinator)
         action = self.action()
         session = registry.session(action)
         self.assertIsNone(registry.store)
@@ -85,7 +86,7 @@ class SessionRegistryTests(unittest.TestCase):
         self.assertEqual(registry.state_errors, {})
 
     def test_persistence_without_a_store_does_nothing(self):
-        registry = self.mod.SessionRegistry(self.plugin)
+        registry = self.mod.SessionRegistry(self.coordinator)
         action = self.action()
         with patch.object(registry, 'write_state') as write:
             registry.persist(action, self.matched(registry.session(action)))
@@ -98,7 +99,7 @@ class SessionRegistryTests(unittest.TestCase):
         registry.persist(action, self.matched(registry.session(action)))
 
         restored = self.mod.SessionRegistry(
-            self.plugin, state_dir=registry.store.directory)
+            self.coordinator, state_dir=registry.store.directory)
 
         self.assertEqual(restored.session(action).snapshot().assignments[1], 'A')
         self.assertEqual(restored.state_errors, {})
@@ -134,19 +135,19 @@ class SessionRegistryTests(unittest.TestCase):
         self.assertNotIn(context, registry.state_errors)
 
     def test_write_state_saves_catalog_colors_and_localized_names(self):
-        registry = self.mod.SessionRegistry(self.plugin)
+        registry = self.mod.SessionRegistry(self.coordinator)
         registry.store = Mock()
         session = object()
         identity = dict(deck='deck-one', page='/tmp/HD2.json', group='HD2')
         with patch.object(self.mod, 'catalog_colors',
                           return_value={'A': 'red'}) as colors:
             registry.write_state(identity, session)
-            self.plugin.lm = types.SimpleNamespace(get=lambda key: key.upper())
+            self.plugin.locale = types.SimpleNamespace(get=lambda key: key.upper())
             registry.write_state(identity, session)
 
-        colors.assert_called_with('/tmp/plugin', self.plugin.stratagems)
+        colors.assert_called_with('/tmp/plugin', self.plugin.stratagems, 'first')
         self.assertEqual(registry.store.save.call_args_list[0].args,
-                         (identity, session, self.plugin.stratagems, {'A': 'red'}, {}))
+                         (identity, session, self.plugin.stratagems, {'A': 'red'}, {'A': None}))
         self.assertEqual(registry.store.save.call_args_list[1].args,
                          (identity, session, self.plugin.stratagems, {'A': 'red'},
                           {'A': 'ACTIONS.A.NAME'}))

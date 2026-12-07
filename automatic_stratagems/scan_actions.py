@@ -1,5 +1,6 @@
 """StreamController actions backed by persistent scan assignments."""
 from pathlib import Path
+from threading import Lock
 from weakref import WeakSet
 
 from gi.repository import Adw, GLib, Gtk
@@ -7,12 +8,11 @@ from loguru import logger as log
 from src.backend.PluginManager.InputBases import KeyAction
 
 from .capture_source import CAPTURE_BACKENDS, normalize_capture_backend
-from .provision.runtime_install import feature_enabled
+from .host import FeatureUnavailable, feature_enabled
 from . import generated_page_flow
 from .generated_page_flow import (
     capture_backend, image_page_settings as _image_page_settings,
 )
-from .page_attempts import ScanAttempt
 from . import scan_lifecycle
 from .scan_lifecycle import SHUTDOWN_TIMEOUT_SECONDS, scan_mode
 from .scan_session import SLOT_COLORS, ScanSession
@@ -21,13 +21,12 @@ from . import session_registry
 from .session_registry import scan_group as _scan_group
 from . import slot_reconciliation
 from .slot_reconciliation import (
-    AUTOMATIC_ACTION_ID, configured_slot as _configured_slot,
+    configured_slot as _configured_slot,
     resolved_layout as _resolved_layout,
     settings_color_filter as _settings_color_filter,
 )
 from .scan_artwork import badged_icon
 from .loading_animation import LoadingAnimation
-from ..stratagem_execution import execute_stratagem
 
 
 SOURCE_SETTING_KEYS = (
@@ -47,9 +46,13 @@ class ScanCoordinator:
     and hands sessions, slots, generated pages, and scans to its collaborators.
     """
 
-    def __init__(self, plugin, state_dir=None):
+    def __init__(self, plugin, state_dir=None, *, host):
         self.plugin = plugin
-        self.registry = session_registry.SessionRegistry(plugin, state_dir)
+        self.host = host
+        self.operation_lock = Lock()
+        self.resources = None
+        self.resource_error = None
+        self.registry = session_registry.SessionRegistry(self, state_dir)
         self.reconciler = slot_reconciliation.SlotReconciler(self, AutomaticStratagem)
         self.actions = WeakSet()
         self.page_flow = generated_page_flow.GeneratedPageFlow(self)
@@ -85,7 +88,7 @@ class ScanCoordinator:
     def enabled(self):
         return (not self.closed
                 and self.compatibility_error is None
-                and feature_enabled(self.plugin.get_settings()))
+                and feature_enabled(self.host.config, self.plugin.get_settings()))
 
     def _attached_actions(self):
         actions = list(self.actions)
@@ -223,16 +226,57 @@ class ScanCoordinator:
     def page_changed(self, controller, old_path, new_path):
         return self.lifecycle.page_changed(controller, old_path, new_path)
 
-    def require_upstream(self, action):
-        if self.plugin.refresh_upstream():
-            return True
-        self.show_action_error(action)
-        action.show()
-        return False
+    def replace_resources(self, view, error):
+        """Publish readiness and invalidate work tied to the previous catalog."""
+        previous = self.resources
+        changed = ((previous is None) != (view is None) or
+                   (view is not None and previous is not None
+                    and view.generation != previous.generation))
+        redraw = changed or self.resource_error != error or (
+            previous is not None and view is not None
+            and previous.show_labels != view.show_labels)
+        if changed:
+            self.cancel_all()
+            self.sessions.clear()
+            self.state_errors.clear()
+        self.resources = view
+        self.resource_error = error
+        if redraw:
+            for action in self._attached_actions():
+                try:
+                    action._pressed = None
+                    action.displayed = None
+                    if action.get_is_present():
+                        action.show()
+                except Exception:
+                    log.exception('Unable to redraw automatic action after resource change')
+
+    def current_resources(self, action=None):
+        """Check the registry before admission, without calling GTK synchronously."""
+        try:
+            view = self.host.refresh_resources()
+        except FeatureUnavailable:
+            view = None
+        if (view is not None and self.resources is not None
+                and view.generation == self.resources.generation):
+            if self.resources.show_labels != view.show_labels:
+                GLib.idle_add(self.plugin._automatic_integration.resources_changed)
+            return view
+        GLib.idle_add(self.plugin._automatic_integration.resources_changed)
+        if action is not None:
+            self.show_action_error(action)
+        return None
+
+    def dispatch(self, key, view, guard):
+        if not self.operation_lock.acquire(blocking=False):
+            return False
+        try:
+            sequence = view.stratagems.get(key)
+            return bool(sequence and guard() and self.host.dispatch(key, sequence))
+        finally:
+            self.operation_lock.release()
 
     def start(self, action, *, replace=False, regenerate=False):
-        if not self.require_upstream(action):
-            return False
         return self.lifecycle.start(action, replace=replace, regenerate=regenerate)
 
 
@@ -304,9 +348,11 @@ class ScanActionBase(KeyAction):
         focus = Gtk.EventControllerFocus()
         focus.connect('leave', commit_group)
         group.add_controller(focus)
-        return [group, Adw.ActionRow(
-            title='HELLDIVERS 2 dependency', subtitle=self.plugin_base.message),
-            Adw.ActionRow(
+        rows = [group]
+        if self.coordinator.resource_error:
+            rows.append(Adw.ActionRow(title='HELLDIVERS 2 resources',
+                                      subtitle=self.coordinator.resource_error))
+        return [*rows, Adw.ActionRow(
             title='Group scope',
             subtitle='Shared only with the same group on this deck and page')]
 
@@ -366,9 +412,7 @@ class ScanActionBase(KeyAction):
             self._loading_animation.start()
         else:
             self.stop_loading_animation()
-            root = (self.plugin_base.upstream_path if filename.startswith('assets/')
-                    else self.plugin_base.PATH)
-            self.set_media(media_path=str(Path(root) / filename),
+            self.set_media(media_path=str(Path(self.plugin_base.PATH) / filename),
                            fps=30, loop=True)
             self.set_background_color([26, 26, 26, 255])
         self.set_top_label(top)
@@ -381,7 +425,7 @@ class AutomaticStratagemScanner(ScanActionBase):
         self._held = False
 
     def on_key_short_up(self, data=None):
-        if not self.coordinator.require_upstream(self):
+        if self.coordinator.current_resources(self) is None:
             return
         if not getattr(self, '_held', False):
             if scan_mode(self) == 'new_page':
@@ -479,7 +523,7 @@ class AutomaticStratagemScanner(ScanActionBase):
                                       subtitle='Scan and clear change assignments only for this page and group. Slot and color settings stay.'))
         attempt = getattr(self, '__dict__', {}).get('_scan_attempt')
         if mode == 'new_page':
-            message = attempt.message if isinstance(attempt, ScanAttempt) else ''
+            message = attempt.message if isinstance(attempt, scan_lifecycle.page_attempts.ScanAttempt) else ''
         else:
             message = self.coordinator.session(self).snapshot().message
         rows.append(Adw.ActionRow(title='Last scan', subtitle=message or 'No scan yet'))
@@ -507,7 +551,7 @@ class AutomaticStratagem(ScanActionBase):
             self._resolved_slot = configured
             return configured
         try:
-            layout = _resolved_layout(self)
+            layout = _resolved_layout(self, owner_id=self.coordinator.host.config.owner_id)
         except ValueError:
             return None
         if layout is not None:
@@ -556,7 +600,8 @@ class AutomaticStratagem(ScanActionBase):
         snapshot = self.coordinator.session(self).snapshot()
         key = snapshot.assignments.get(resolved)
         name = key
-        get_text = getattr(getattr(self.plugin_base, 'lm', None), 'get', None)
+        view = self.coordinator.resources
+        get_text = view.locale.get if view is not None else None
         if key is not None and callable(get_text):
             name = get_text(f'actions.{key}.name', key) or key
         if resolved is None:
@@ -604,17 +649,18 @@ class AutomaticStratagem(ScanActionBase):
         if loading:
             self.artwork('automatic_stratagems/assets/icons/scanning.png',
                          f'AUTO {slot_label}', '', 'Scanning')
-        elif key and not self.plugin_base.upstream_ready:
+        elif self.coordinator.resources is None:
             self.artwork(f'automatic_stratagems/assets/icons/auto-{self.color_filter()}.png',
                          'AUTO', slot_label, 'See setup', center_size=28)
         elif key:
-            path = str(Path(self.plugin_base.upstream_path) / 'assets/icons' / (key + '.png'))
+            view = self.coordinator.resources
+            path = str(Path(view.root) / 'assets/icons' / (key + '.png'))
             if slot in snapshot.unconfirmed_slots:
-                self.set_media(image=badged_icon(path).copy())
+                self.set_media(image=badged_icon(path, view.generation).copy())
             else:
                 self.set_media(media_path=path)
             for position in ('top', 'center', 'bottom'):
-                label = self.plugin_base.lm.get(f'actions.{key}.labels.{position}', '') if self.plugin_base.get_show_labels() else ''
+                label = view.locale.get(f'actions.{key}.labels.{position}', '') if view.show_labels else ''
                 getattr(self, f'set_{position}_label')(label)
             self.set_background_color([0, 0, 0, 255])
         else:
@@ -635,12 +681,13 @@ class AutomaticStratagem(ScanActionBase):
     def on_key_down(self, data=None):
         self._held = False
         self._pressed = None
-        if not self.coordinator.require_upstream(self):
+        view = self.coordinator.current_resources(self)
+        if view is None:
             return
         self.coordinator.reconcile_action(self)
         snapshot = self.coordinator.session(self).snapshot()
         slot = self.slot()
-        self._pressed = (self.coordinator.context(self), snapshot.revision, slot,
+        self._pressed = (view.generation, self.coordinator.context(self), snapshot.revision, slot,
                          self.color_filter(),
                          snapshot.assignments.get(slot))
 
@@ -656,7 +703,8 @@ class AutomaticStratagem(ScanActionBase):
     def on_key_short_up(self, data=None):
         pressed = getattr(self, '_pressed', None)
         self._pressed = None
-        if not self.coordinator.require_upstream(self):
+        view = self.coordinator.current_resources(self)
+        if view is None:
             return
         if not self.coordinator.enabled or getattr(self, '_held', False) or pressed is None:
             return
@@ -669,7 +717,7 @@ class AutomaticStratagem(ScanActionBase):
                 or self.displayed != (snapshot.revision, slot, key)):
             return
         context = self.coordinator.context(self)
-        if pressed != (context, snapshot.revision, slot, color_filter, key):
+        if pressed != (view.generation, context, snapshot.revision, slot, color_filter, key):
             return
         if snapshot.status == 'scanning':
             self.show_error(duration=3)
@@ -684,7 +732,9 @@ class AutomaticStratagem(ScanActionBase):
 
         def still_current():
             current = self.coordinator.session(self).snapshot()
-            return (self.coordinator.enabled and self.coordinator.context(self) == context
+            return (self.coordinator.resources is not None
+                    and self.coordinator.resources.generation == view.generation
+                    and self.coordinator.enabled and self.coordinator.context(self) == context
                     and self.get_is_present() and self.controllable() and self.slot() == slot
                     and self.color_filter() == color_filter
                     and current.status in ('ready', 'partial', 'failed')
@@ -692,18 +742,19 @@ class AutomaticStratagem(ScanActionBase):
                     and current.assignments.get(slot) == key
                     and self.displayed == (current.revision, slot, key))
 
-        dispatched = execute_stratagem(
-            self.plugin_base, key, self.plugin_base.stratagems[key], guard=still_current)
+        dispatched = self.coordinator.dispatch(key, view, still_current)
         if not dispatched and still_current():
+            # A reload may have raced the adapter's final native-action lookup.
+            self.coordinator.current_resources()
             self.show_error(duration=3)
 
 
 class TemporaryScanBack(ScanActionBase):
     def render(self):
         if getattr(self, 'back_error', None):
-            self.artwork('assets/icons/_stepbakcward.png', 'Back failed', '', 'See settings')
+            self.artwork('automatic_stratagems/assets/icons/_stepbakcward.png', 'Back failed', '', 'See settings')
         else:
-            self.artwork('assets/icons/_stepbakcward.png', '', '', 'Back')
+            self.artwork('automatic_stratagems/assets/icons/_stepbakcward.png', '', '', 'Back')
 
     def on_key_down(self, data=None):
         pass

@@ -28,6 +28,8 @@ class Host:
     def __init__(self, mod, pages=None):
         self.plugin = types.SimpleNamespace(
             stratagems={'A': ['UP']}, get_settings=lambda: {})
+        self.host = types.SimpleNamespace(config=types.SimpleNamespace(owner_id='net_ty_helldivers_2_companion'))
+        self.resources = types.SimpleNamespace(stratagems=self.plugin.stratagems)
         self.sessions = {}
         self.state_errors = {}
         self.active_scans = {}
@@ -126,7 +128,7 @@ class PageOwnershipTests(GeneratedPageFlowTestCase):
             self.host.flow.enable_temporary_pages(manager)
         pages.assert_called_once_with(
             Path('/state/temporary-pages'), manager, self.host.store,
-            owner=self.host.plugin)
+            owner=self.host.plugin, owner_id=self.host.host.config.owner_id)
         self.assertIs(self.host.flow.temporary_pages, pages.return_value)
 
     def test_only_owned_page_locations_are_temporary(self):
@@ -233,7 +235,7 @@ class OpenTemporaryTests(GeneratedPageFlowTestCase):
     def test_a_page_too_small_for_the_report_opens_with_what_fits_and_fails(self):
         # A 1x3 deck leaves one slot beside Back and the scanner.
         self.pages.layout.return_value = (1, 3)
-        self.host.plugin.stratagems = {'A': ['UP'], 'B': ['DOWN'], 'C': ['LEFT']}
+        self.host.resources.stratagems = {'A': ['UP'], 'B': ['DOWN'], 'C': ['LEFT']}
         action = self.action()
         self.host.flow.open_temporary = Mock()
         report = {'status': 'matched', 'rows': [{'id': 'A'}, {'id': 'B'}, {'id': 'C'}]}
