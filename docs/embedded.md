@@ -6,8 +6,7 @@ Start in the independent repository. Set `artifacts` to the directory containing
 work=$(mktemp -d)
 git clone https://github.com/jslay88/streamcontroller_helldivers_2 "$work/upstream"
 git -C "$work/upstream" checkout --detach e9eaa2e25ae8298342ca2c5adb94c87022c9244e
-artifacts="$work/artifacts"
-python tools/build-artifacts.py --upstream "$work/upstream" --output "$artifacts"
+artifacts="$PWD/dist"
 ```
 
 ## Launch a mode
@@ -26,6 +25,7 @@ Open **Settings → Plugins**. Companion controls appear immediately. Embedded s
 ## Rebase the embedded patch
 
 ```sh
+python tools/build-artifacts.py --upstream "$work/upstream" --output "$work/rebuilt-zips"
 python tools/build-embedded.py --upstream "$work/upstream" --output "$work/embedded"
 ```
 
