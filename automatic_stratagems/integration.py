@@ -281,7 +281,7 @@ class AutomaticIntegration:
                    daemon=True).start()
         except Exception as error:
             self.preparing = False
-            self.setup_failure = str(error)
+            self._record_setup_failure(error)
             self.refresh_setup_row()
             log.error(f"Unable to start the scanner runtime setup: {error}")
 
@@ -289,9 +289,9 @@ class AutomaticIntegration:
         try:
             result = runtime_preparation.prepare_scanner_runtime(self.plugin)
             if result.get('state') == 'error':
-                self.setup_failure = result.get('error')
+                self._record_setup_failure(result['error'])
         except Exception as error:
-            self.setup_failure = str(error)
+            self._record_setup_failure(error)
             log.error(f"Unable to prepare the scanner runtime: {error}")
         finally:
             self.preparing = False
@@ -307,6 +307,9 @@ class AutomaticIntegration:
             GLib.idle_add(refresh)
         except Exception as error:
             log.error(f"Unable to report the scanner runtime state: {error}")
+
+    def _record_setup_failure(self, error):
+        self.setup_failure = (settings_rows.read_status(self.plugin.PATH), str(error))
 
     def refresh_setup_row(self):
         settings_rows.refresh_setup_row(self)

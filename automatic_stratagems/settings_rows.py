@@ -109,8 +109,12 @@ def refresh_setup_row(integration):
         needs_action = False
     else:
         record = read_status(integration.plugin.PATH)
-        if integration.setup_failure and (not record or record.get('state') != 'error'):
-            record = {'state': 'error', 'error': integration.setup_failure}
+        if integration.setup_failure:
+            prior_status, message = integration.setup_failure
+            if record == prior_status:
+                record = {'state': 'error', 'error': message}
+            else:
+                integration.setup_failure = None
         text = _status_text(record)
         summary = _summary_text(record, text)
         needs_action = (integration.coordinator.enabled and
@@ -140,6 +144,8 @@ def automatic_changed(integration, row, _property):
     integration.coordinator.settings_changed()
     for setting_row in integration.settings_controls:
         setting_row.set_sensitive(integration.coordinator.enabled)
+    if not row.get_active() and integration.settings_section is not None:
+        integration.settings_section.set_expanded(False)
     integration.refresh_setup_row()
     if integration.chooser is not None:
         try:

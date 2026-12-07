@@ -913,6 +913,25 @@ class OptionalIntegrationTests(unittest.TestCase):
              'Screenshot folder (blank: Steam folder)',
              'Delete after successful scan', 'Screenshot setup'])
 
+    def test_disabling_collapses_an_expanded_setup_section(self):
+        integration, _, section, _ = self.built_settings(self.status('error', error='offline'))
+        section.set_expanded.assert_called_with(True)
+        integration.coordinator.enabled = False
+        switch = Mock()
+        switch.get_active.return_value = False
+        integration._automatic_changed(switch, None)
+        section.set_expanded.assert_called_with(False)
+
+    def test_a_later_success_replaces_an_unrecorded_setup_failure(self):
+        integration, row, button, feature = self.built_setup_row(None)
+        with patch.dict(feature, {'Thread': self.inline_thread()}), patch.object(
+                feature['runtime_preparation'], 'ensure_scanner_runtime',
+                side_effect=OSError('scanner directory unavailable')):
+            integration.prepare_runtime()
+        self.refresh_with(integration, feature, self.status('ready'))
+        self.assertIn('Ready', row.set_subtitle.call_args.args[0])
+        button.set_visible.assert_called_with(False)
+
     def test_the_settings_section_follows_the_feature_switch(self):
         for enabled in (True, False):
             with self.subTest(enabled=enabled):
