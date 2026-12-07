@@ -26,9 +26,16 @@ data.mkdir(exist_ok=False)
 plugins = data / 'plugins'
 plugins.mkdir()
 (data / '.hd2-smoke').touch()
+def install_archive(owner):
+    with ZipFile(args.artifacts / f'{owner}.zip') as bundle:
+        for member in bundle.infolist():
+            file = Path(bundle.extract(member, plugins))
+            if member.external_attr >> 16 & 0o111:
+                file.chmod(file.stat().st_mode | 0o111)
+
+
 if args.mode in ('embedded', 'both') and args.artifacts:
-    with ZipFile(args.artifacts / f'{UPSTREAM}.zip') as bundle:
-        bundle.extractall(plugins)
+    install_archive(UPSTREAM)
 elif args.mode in ('embedded', 'both'):
     runpy.run_path(str(ROOT / 'tools/build-embedded.py'))['build'](args.upstream, plugins / UPSTREAM)
 elif args.mode == 'companion':
@@ -38,8 +45,7 @@ elif args.mode == 'companion':
         tar.extractall(plugins / UPSTREAM, filter='data')
 if args.mode in ('companion', 'both', 'missing'):
     if args.artifacts:
-        with ZipFile(args.artifacts / f'{COMPANION}.zip') as bundle:
-            bundle.extractall(plugins)
+        install_archive(COMPANION)
     else:
         shutil.copytree(ROOT, plugins / COMPANION, ignore=shutil.ignore_patterns(
             '.git', '.venv', 'runtime', '__pycache__', '*.pyc'))

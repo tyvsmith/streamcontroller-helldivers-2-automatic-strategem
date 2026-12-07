@@ -2,7 +2,9 @@ import io
 import json
 from pathlib import Path
 import runpy
+import os
 import subprocess
+import sys
 import tempfile
 import tarfile
 import unittest
@@ -34,6 +36,22 @@ class DistributionTests(unittest.TestCase):
             with ZipFile(output / 'net_jslay_helldivers_2.zip') as bundle:
                 self.assertEqual(set(bundle.namelist()), {
                     'net_jslay_helldivers_2/manifest.json', 'net_jslay_helldivers_2/key_mapping.py'})
+
+    def test_preparing_a_sandbox_retains_zip_executable_bits(self):
+        archive = runpy.run_path(str(ROOT / 'tools/build-artifacts.py'))['archive']
+        with tempfile.TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            source = work / 'source'
+            source.mkdir()
+            (source / 'manifest.json').write_text(json.dumps({'id': OWNER}))
+            tool = source / 'setup-runtime'
+            tool.touch(mode=0o755)
+            archive(source, work)
+            data = work / 'data'
+            subprocess.run([sys.executable, ROOT / 'tools/prepare-sandbox.py', '--upstream', ROOT,
+                            '--mode', 'missing', '--artifacts', work, '--data', data],
+                           check=True, capture_output=True)
+            self.assertTrue(os.access(data / 'plugins' / OWNER / 'setup-runtime', os.X_OK))
 
     def test_store_archive_has_runtime_and_no_test_payload(self):
         raw = subprocess.check_output(['git', 'archive', '--worktree-attributes', 'HEAD'], cwd=ROOT)
