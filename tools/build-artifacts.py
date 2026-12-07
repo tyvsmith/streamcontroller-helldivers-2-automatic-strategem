@@ -21,6 +21,9 @@ def archive(root, output):
             if not path.is_file():
                 continue
             relative = path.relative_to(root)
+            if plugin_id == 'net_jslay_helldivers_2' and relative.as_posix() in (
+                    'test_key_mapping.py', 'test_stratagems.py'):
+                continue
             info = ZipInfo(f'{plugin_id}/{relative.as_posix()}')
             info.create_system = 3
             info.external_attr = ((0o100755 if path.stat().st_mode & 0o111 else 0o100644) << 16)

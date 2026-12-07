@@ -153,6 +153,26 @@ def resources():
     print('PASS catalog and icon refresh, missing/disabled/incompatible recovery, native action ownership')
 
 
+def repair_setup():
+    import time
+    from gi.repository import GLib
+
+    integration = companion._automatic_integration
+    assert companion.dependency.upstream_ready
+    assert 'Preparation failed' in integration.setup_row.get_subtitle()
+    assert integration.setup_button.get_visible()
+    integration.setup_button.emit('clicked')
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        if not integration.preparing and integration.setup_row.get_subtitle().startswith('Ready:'):
+            break
+        GLib.MainContext.default().iteration(False)
+        time.sleep(.02)
+    assert integration.setup_row.get_subtitle().startswith('Ready:'), integration.setup_row.get_subtitle()
+    assert companion.dependency.upstream_ready and not integration.setup_button.get_visible()
+    print('PASS actual scanner setup failure, independent dependency status and recovery via GTK')
+
+
 def verify_bundle():
     bundle = Path(companion.PATH) / 'starter.scpage'
     manifest = PageBundle.read_manifest(str(bundle))
@@ -183,6 +203,8 @@ else:
             assert upstream._automatic_integration.host.config.cache_root != companion.host.config.cache_root
             assert upstream._automatic_integration.host.config.state_root != companion.host.config.state_root
             print('PASS both modes loaded in one process with distinct state and cache')
+    if case == 'repair':
+        repair_setup()
     if case == 'upgrade':
         assert companion.get_settings() == legacy_settings
         actions = gl.page_manager.get_page_data(str(page_path))['keys']['0x0']['states']['0']['actions']

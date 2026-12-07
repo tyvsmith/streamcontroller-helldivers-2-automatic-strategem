@@ -51,6 +51,29 @@ completed = False
 started = time.monotonic()
 
 
+def check_labels(slot, upstream):
+    coordinator = slot.coordinator
+    session = coordinator.session(slot)
+    token = session.begin([slot.slot()])
+    assert session.finish(token, {'status': 'matched', 'rows': [{'id': 'Reinforce'}]},
+                          coordinator.resources.stratagems)
+    settings = upstream.get_settings()
+    try:
+        for visible in (False, True):
+            upstream.set_settings({**settings, 'show_labels': visible})
+            slot.on_update()
+            expected = 'Reinforce' if visible else ''
+            deadline = time.monotonic() + 3
+            while (coordinator.resources.show_labels != visible or
+                   slot.labels.get('bottom', {}).get('text') != expected):
+                if time.monotonic() >= deadline:
+                    raise AssertionError((visible, coordinator.resources.show_labels, slot.labels))
+                GLib.MainContext.default().iteration(False)
+                time.sleep(.005)
+    finally:
+        upstream.set_settings(settings)
+
+
 def check():
     global completed
     try:
@@ -70,6 +93,11 @@ def check():
             if integration.enable_row is not None:
                 integration.enable_row.set_active(True)
                 assert integration.coordinator.enabled and integration.settings_section.get_sensitive()
+                integration.settings_section.set_expanded(True)
+                integration.enable_row.set_active(False)
+                assert not integration.settings_section.get_expanded()
+                assert not integration.settings_section.get_sensitive()
+                integration.enable_row.set_active(True)
             # Cancel before any capture is requested. Returning to the source must keep working.
             opener = next(action for action in deck.active_page.get_all_actions()
                           if action.plugin_base is plugin)
@@ -91,12 +119,14 @@ def check():
             actions = deck.active_page.get_all_actions()
             assert len(actions) == deck.deck.key_count(), (len(actions), deck.deck.key_count())
             assert all(action.plugin_base is plugin for action in actions)
+            slot = next(action for action in actions if action.action_id.endswith('::AutomaticStratagem'))
+            check_labels(slot, plugins[0])
             back = next(action for action in actions if action.action_id.endswith('::TemporaryScanBack'))
             back.on_key_short_up()
             assert deck.active_page.json_path == str(source_page)
             pages.discard(path)
             assert not Path(path).exists()
-            print('PASS virtual deck scan cancellation, generated slots, Back and page cleanup', owner, flush=True)
+            print('PASS virtual deck scan cancellation, assigned labels on reload, Back and page cleanup', owner, flush=True)
         completed = True
     except Exception:
         traceback.print_exc()

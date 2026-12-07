@@ -1,7 +1,9 @@
 import io
 import json
 from pathlib import Path
+import runpy
 import subprocess
+import tempfile
 import tarfile
 import unittest
 from zipfile import ZipFile
@@ -18,6 +20,20 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(manifest['github'], 'https://github.com/tyvsmith/streamcontroller-helldivers-2-automatic-strategem')
         with ZipFile(ROOT / 'starter.scpage') as bundle:
             self.assertIn(OWNER + '::AutoStratagems', bundle.read('page.json').decode())
+
+    def test_embedded_archive_omits_upstream_development_tests(self):
+        archive = runpy.run_path(str(ROOT / 'tools/build-artifacts.py'))['archive']
+        with tempfile.TemporaryDirectory() as temporary:
+            output = Path(temporary)
+            source = output / 'upstream'
+            source.mkdir()
+            (source / 'manifest.json').write_text('{"id": "net_jslay_helldivers_2"}')
+            for path in ('test_stratagems.py', 'test_key_mapping.py', 'key_mapping.py'):
+                (source / path).touch()
+            archive(source, output)
+            with ZipFile(output / 'net_jslay_helldivers_2.zip') as bundle:
+                self.assertEqual(set(bundle.namelist()), {
+                    'net_jslay_helldivers_2/manifest.json', 'net_jslay_helldivers_2/key_mapping.py'})
 
     def test_store_archive_has_runtime_and_no_test_payload(self):
         raw = subprocess.check_output(['git', 'archive', '--worktree-attributes', 'HEAD'], cwd=ROOT)
