@@ -1,25 +1,37 @@
 #!/usr/bin/env python3
-"""Copy the experiment and pinned, unmodified upstream into a NEW data directory."""
+"""Create a disposable StreamController data directory using local builds."""
 import argparse
 import io
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import tarfile
 
-BASE = 'e9eaa2e25ae8298342ca2c5adb94c87022c9244e'
+
+ROOT = Path(__file__).resolve().parents[1]
+COMPANION = 'net_ty_helldivers_2_companion'
+UPSTREAM = 'net_jslay_helldivers_2'
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--data', type=Path, required=True)
+parser.add_argument('--data', type=Path, required=True, help='new isolated data directory')
+parser.add_argument('--upstream', type=Path, required=True, help='clean pinned checkout')
+parser.add_argument('--mode', choices=('companion', 'embedded', 'both', 'missing'), default='companion')
 args = parser.parse_args()
-root = Path(__file__).resolve().parents[1]
-repo = root.parent
-args.data.mkdir(parents=True, exist_ok=False)
-plugins = args.data / 'plugins'
-upstream = plugins / 'net_jslay_helldivers_2'
-upstream.mkdir(parents=True)
-archive = subprocess.check_output(['git', '-C', str(repo), 'archive', BASE])
-with tarfile.open(fileobj=io.BytesIO(archive)) as source:
-    source.extractall(upstream, filter='data')
-shutil.copytree(root, plugins / 'net_ty_helldivers_2_companion',
-                ignore=shutil.ignore_patterns('.venv', '__pycache__'))
-print(args.data.resolve())
+data = args.data.resolve()
+if data.is_relative_to(ROOT) or data.is_relative_to(args.upstream.resolve()):
+    parser.error('choose a data directory outside the source checkouts')
+data.mkdir(exist_ok=False)
+plugins = data / 'plugins'
+plugins.mkdir()
+(data / '.hd2-smoke').touch()
+if args.mode in ('embedded', 'both'):
+    runpy.run_path(str(ROOT / 'tools/build-embedded.py'))['build'](args.upstream, plugins / UPSTREAM)
+elif args.mode == 'companion':
+    raw = subprocess.check_output(['git', '-C', args.upstream, 'archive',
+                                   'e9eaa2e25ae8298342ca2c5adb94c87022c9244e'])
+    with tarfile.open(fileobj=io.BytesIO(raw)) as tar:
+        tar.extractall(plugins / UPSTREAM, filter='data')
+if args.mode in ('companion', 'both', 'missing'):
+    shutil.copytree(ROOT, plugins / COMPANION, ignore=shutil.ignore_patterns(
+        '.git', '.venv', 'runtime', '__pycache__', '*.pyc'))
+print(data)

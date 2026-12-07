@@ -14,7 +14,7 @@ from gi.repository import GLib
 from src.backend.PluginManager.PluginBase import PluginBase
 
 plugin_id = 'net_jslay_helldivers_2'
-companion = gl.plugin_manager.get_plugin_by_id('net_ty_helldivers_2_companion')
+companion = gl.plugin_manager.get_plugin_by_id('net_ty_helldivers_2_companion', include_disabled=False).dependency
 saved = PluginBase.plugins.pop(plugin_id)
 upstream_dir = Path(gl.PLUGIN_DIR) / plugin_id
 hidden = upstream_dir.with_name('upstream-preserved')
@@ -79,3 +79,6 @@ companion.install_dependency()
 assert not companion.installing and 'Existing files were preserved' in companion.message
 PluginBase.plugins[plugin_id] = saved
 print('PASS failed-load upstream files preserved')
+
+companion.retry()
+assert companion.upstream_ready

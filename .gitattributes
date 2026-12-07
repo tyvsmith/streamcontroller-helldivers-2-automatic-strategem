@@ -1,3 +1,7 @@
-# Exclude replay fixtures from Store download archives.
 /automatic_stratagems/tests export-ignore
 /tests export-ignore
+/fixtures export-ignore
+/packaging export-ignore
+/tools/*smoke.py export-ignore
+/tools/build-*.py export-ignore
+/tools/prepare-sandbox.py export-ignore

@@ -1,8 +1,8 @@
 {
   "id": "net_ty_helldivers_2_companion",
-  "name": "HELLDIVERS 2 Companion (experiment)",
-  "version": "0.2.1",
-  "github": "https://github.com/tyvsmith/streamcontroller_helldivers_2",
+  "name": "HELLDIVERS 2 Companion",
+  "version": "0.3.0",
+  "github": "https://github.com/tyvsmith/streamcontroller-helldivers-2-automatic-strategem",
   "minimum-app-version": "1.5.0-beta",
   "app-version": "1.5.0-beta",
   "description": "Live automatic stratagem scans, fixed slots and cached pages using HELLDIVERS 2",
