@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Launch an unpacked local build on StreamController's virtual deck.
+set -euo pipefail
+if [[ $# -lt 2 || $# -gt 3 ]]; then
+  echo "Usage: $0 {companion|embedded|both} UPSTREAM_CHECKOUT [ARTIFACT_DIRECTORY]" >&2
+  exit 2
+fi
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+data="$work/data"
+python3 "$root/tools/prepare-sandbox.py" --mode "$1" --data "$data" \
+  --upstream "$2" --artifacts "${3:-$root/dist}"
+exec flatpak run --nodevice=all --filesystem="$work" --filesystem="$root:ro" \
+  --env=XDG_CACHE_HOME="$data/cache" --env=XDG_CONFIG_HOME="$data/config" \
+  --env=XDG_DATA_HOME="$data/xdg-data" --env=HD2_SMOKE_PRIVATE_BUS=1 \
+  --env=HD2_TRY_INTERACTIVE=1 --command=dbus-run-session com.core447.StreamController -- \
+  python3 "$root/tools/ui-smoke.py" --devel --skip-load-hardware-decks --data "$data"

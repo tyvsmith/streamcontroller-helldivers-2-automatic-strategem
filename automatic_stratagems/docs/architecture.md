@@ -1,7 +1,7 @@
 # Automatic stratagems architecture
 
 Automatic stratagems maps an observed Helldivers 2 loadout to Stream Deck buttons.
-It is optional and off by default. The scanner recognizes the open selection
+The companion is always enabled. The embedded feature defaults to off. The scanner recognizes the open selection
 screen or expanded mission menu; it does not track live cooldowns or open the
 menu. Setup and usage are in the [feature README](../README.md).
 
@@ -9,11 +9,12 @@ menu. Setup and usage are in the [feature README](../README.md).
 
 The feature implementation, tools, tests, and recognition references live under
 `automatic_stratagems/`. Root `main.py` imports the guarded integration facade.
-Ordinary, custom, and automatic assignments execute through root
-`stratagem_execution.py`, which enforces their shared input lock. Ordinary action
-behavior and settings remain intact; optional feature failures must not prevent
-them from loading. Catalog keys and action IDs remain stable, and catalog
-generation stays in `update/`.
+The companion resolves the active HELLDIVERS 2 plugin. The embedded adapter uses
+its own HELLDIVERS 2 instance. Both provide immutable resource snapshots and
+dispatch automatic slot assignments through registered upstream actions.
+Ordinary and custom actions keep their native execution. The coordinator owns
+one local lock for scans and automatic slot presses. Each distribution retains
+its own page, state, job and cache identity. Upstream owns catalog generation.
 
 | Component | Responsibility |
 | --- | --- |
@@ -84,7 +85,7 @@ exists because `tools/check` and the other test runners put the root on
 
 ## Scan flow
 
-1. Acquire the plugin's shared input lock.
+1. Refresh resources and acquire the coordinator's operation lock.
 2. Resolve the initiating action's deck, page, group, and current capture
    settings, and create a session token.
 3. Run a non-destructive setup preflight, then launch the scanner child with the
@@ -118,7 +119,7 @@ The Python classes are `AutomaticStratagemScanner`,
 Registration retains the stable suffixes in the table for saved pages.
 
 Older scanner buttons with `new_page` settings retain page-opening behavior.
-Assigned execution uses the current catalog sequence and the root plugin's
+Assigned execution uses the current catalog sequence and the resource plugin's
 modifier, direction, and timing settings.
 
 A session belongs to one deck controller, action page path, and exact group.
@@ -363,8 +364,8 @@ Screenshot cleanup retains or restores uncertain files without a durable record.
 
 ## Cancellation, containment, and limits
 
-The input lock covers setup, capture, recognition, and cleanup, excluding ordinary
-key injection throughout. `ScanOperation` binds one finalizer at construction and
+The local lock covers setup, capture, recognition and cleanup for automatic
+actions. Ordinary buttons can run during a scan. `ScanOperation` binds one finalizer at construction and
 invokes it once. `scan_lifecycle.py` retains resource policy through preparation,
 preflight continuation, worker execution, and GTK completion. GTK completion never
 releases process ownership. Shutdown cancels work, disconnects supported hooks,
@@ -413,16 +414,16 @@ result, and records `state`, `profile`, `error`, and `updated_at` in ignored
 `automatic_stratagems/runtime/setup-status.json`. When it installed, the record
 also keeps `previous_error`, why the first check failed; readers ignore fields
 they do not know. It prepares nothing while the
-feature setting is off, reports failures instead of raising them, and is called
+embedded feature setting is off, reports failures instead of raising them, and is called
 from three places: `__install__.py` (StreamController's store install and update
 hook, using the plugin's own directory layout to find its settings and unwrapping
 StreamController's `file-version` 2.0 envelope; flat pre-2.0 files are read as-is.
-A missing settings file is a fresh install and reads as switched off; a file that
+A fresh embedded install defaults to off. Companion setup always runs; a file that
 exists but cannot be read, parsed, or unwrapped is recorded as `state: error`
 rather than `disabled`), the settings
 switch and its **Scanner setup** row, and the scan worker thread, inside the scan
 operation, on any `ScanSetupError` (including a missing capture command). That
-last caller holds the shared input lock until preparation finishes, so no scan
+last caller holds the local operation lock until preparation finishes, so no scan
 can start meanwhile. It has no cancel event, a native pip install may run for
 1800 seconds, and the bounded shutdown join does not wait for it; shutdown stops
 pip instead, as described below. The scan

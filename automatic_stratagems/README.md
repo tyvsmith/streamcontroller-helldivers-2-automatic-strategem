@@ -1,19 +1,16 @@
 # Automatic Stratagem Detection (Beta)
 
 Automatic stratagem detection reads the stratagems you have equipped in
-Helldivers 2 and puts them on your Stream Deck buttons. It is opt-in and off by
-default. When you switch it on, it captures images of the game screen, through
-Gamescope or your screenshot hotkey, to recognize stratagems.
+Helldivers 2 and puts them on your Stream Deck buttons. The companion always exposes the scanner controls. Embedded
+builds enable them through the HELLDIVERS 2 settings switch. Scanning captures
+images of the game screen through Gamescope or your screenshot hotkey.
 
 ## Getting started
 
-1. Install the HELLDIVERS 2 plugin from the StreamController store.
-2. Open **Settings → Plugins → HELLDIVERS 2** and switch on **Enable automatic
-   stratagems**. The scanner prepares itself in the background. The collapsed
-   **Automatic stratagem settings** section below the switch shows its status.
-   If the runtime needs setup (not yet prepared, or the last attempt failed),
-   the section opens itself and **Scanner setup** offers a **Run setup**
-   button.
+1. Load the companion alongside HELLDIVERS 2, or load the embedded build.
+2. Open the feature plugin's settings. In the embedded build, turn on **Enable
+   automatic stratagems**. Check **Scanner setup** and select **Run setup**
+   if the runtime needs preparation.
 3. Make sure one capture path works:
    - **Steam screenshot (default):** Steam's F12 screenshot key with the Steam
      overlay enabled. The plugin presses F12 for you and reads the new image
@@ -67,8 +64,7 @@ Requirements beyond the store install:
 
 Switching the feature on still prepares the runtime. After copying or
 updating the plugin by hand with the feature already on, **Run setup** may be
-hidden, because the row trusts the last recorded outcome. Switch the feature
-off and on again, or run the hook once from the installed plugin directory
+hidden, because the row trusts the last recorded outcome. Run the hook once from the installed plugin directory
 with the interpreter that runs StreamController:
 
 ```sh
@@ -84,8 +80,9 @@ PLUGIN_ROOT=/path/to/installed/plugins/net_ty_helldivers_2_companion
 /path/to/StreamController/venv/bin/python "$PLUGIN_ROOT/__install__.py"
 ```
 
-The hook prepares nothing unless the feature is switched on, and always exits
-successfully so a failed preparation cannot fail a plugin install. It reports
+The hook prepares the companion scanner on every install or update. Embedded
+preparation requires an enabled feature. Both hooks report setup failures and
+allow plugin installation to finish. It reports
 what it did on standard output and records the same outcome in ignored
 `automatic_stratagems/runtime/setup-status.json`.
 
@@ -145,7 +142,7 @@ All in **Settings → Plugins → HELLDIVERS 2**:
 
 ![Automatic stratagem and screenshot capture settings](docs/images/screenshot-capture-settings.png)
 
-- **Enable automatic stratagems:** the feature switch, off by default. Every
+- **Enable automatic stratagems (embedded only):** the feature switch, off by default. Every
   other automatic setting sits in the section below it and is unavailable
   while the switch is off
 - **Automatic stratagem settings** (collapsed): its subtitle shows the scanner
@@ -291,7 +288,7 @@ When preparation runs:
   it once the runtime is verified or while preparation runs
 - from a scan whose setup check fails for any reason, including a missing
   capture command. The scan prepares the runtime instead of scanning and asks
-  for another scan. That preparation holds the shared input lock until it
+  for another scan. That preparation holds the local scan and slot lock until it
   finishes, so no scan can start meanwhile
 - never at plugin startup
 
@@ -427,7 +424,7 @@ Correct the error and tap or hold again to retry.
 
 ## Troubleshooting
 
-- **Automatic actions are absent:** enable the feature, then reopen the action
+- **Automatic actions are absent:** in embedded mode, enable the feature, then reopen the action
   chooser. If setup is incompatible, ordinary actions stay available.
 - **Scan fails immediately:** open the initiating button's settings and read
   **Last scan**. A first failure caused by a missing runtime prepares it and
@@ -523,7 +520,7 @@ held-out captures.
 
 ### Test commands
 
-Run the feature and ordinary key-mapping regressions:
+Set `HD2_UPSTREAM` to the pinned upstream checkout, then run the feature regressions:
 
 ```sh
 .venv/bin/python automatic_stratagems/tools/check

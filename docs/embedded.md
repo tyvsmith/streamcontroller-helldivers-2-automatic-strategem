@@ -13,23 +13,13 @@ python tools/build-artifacts.py --upstream "$work/upstream" --output "$artifacts
 ## Launch a mode
 
 ```sh
-try_hd2() {
-  mode=$1
-  data="$work/data-$mode"
-  python tools/prepare-sandbox.py --upstream "$work/upstream" --artifacts "$artifacts" \
-    --data "$data" --mode "$mode" || return
-  flatpak run --nodevice=all --filesystem="$work" --filesystem="$PWD:ro" \
-    --env=XDG_CACHE_HOME="$data/cache" --env=XDG_CONFIG_HOME="$data/config" \
-    --env=XDG_DATA_HOME="$data/xdg-data" \
-    --env=HD2_SMOKE_PRIVATE_BUS=1 --env=HD2_TRY_INTERACTIVE=1 \
-    --command=dbus-run-session com.core447.StreamController -- \
-    python3 "$PWD/tools/ui-smoke.py" --devel --skip-load-hardware-decks --data "$data"
-}
-try_hd2 companion
-try_hd2 embedded
+tools/try-local companion "$work/upstream" "$artifacts"
+tools/try-local embedded "$work/upstream" "$artifacts"
 ```
 
-Close the first test window to start the second. Each instance uses a private D-Bus session, a virtual Stream Deck, its own settings and unpacked plugin files. Use `try_hd2 both` to load both distributions together. These launch commands exercise settings and pages. Host screenshot commands need the Flatpak session bus. The fixture and transport checks use it in separate test processes.
+Close the first test window to start the second. Each instance uses a private D-Bus session, a virtual Stream Deck, its own settings and unpacked plugin files. Use `tools/try-local both "$work/upstream" "$artifacts"` to load both distributions together. These launch commands exercise settings and pages. Host screenshot commands need the Flatpak session bus. The fixture and transport checks use it in separate test processes.
+
+For prebuilt ZIPs in `dist/`, omit the artifact directory argument. An existing checkout containing the pinned upstream commit also works for trying the archives.
 
 Open **Settings → Plugins**. Companion controls appear immediately. Embedded settings include the enable switch. Use **Scanner setup** to prepare the runtime after unpacking a local build.
 
