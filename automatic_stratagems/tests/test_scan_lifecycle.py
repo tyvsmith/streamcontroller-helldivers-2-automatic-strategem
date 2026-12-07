@@ -827,8 +827,8 @@ class EntryExitTests(EntryTestCase):
         for automatic, message in (
                 ([Automatic(self.context, 1), Automatic(self.context, 1)],
                  'Add uniquely numbered Automatic slots'),
-                ([], 'No Automatic slots to fill; add Automatic Stratagem buttons'),
-                ([hidden], 'No Automatic slots to fill; add Automatic Stratagem buttons')):
+                ([], 'Add at least one Automatic Stratagem - Placeholder on this page in the same scan group.'),
+                ([hidden], 'Add at least one Automatic Stratagem - Placeholder on this page in the same scan group.')):
             with self.subTest(slots=len(automatic)):
                 self.reset_host()
                 self.events.clear()

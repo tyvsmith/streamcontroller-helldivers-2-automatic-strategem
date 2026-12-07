@@ -654,7 +654,7 @@ class ActionSlotCapacityTests(ActionTestHarness, unittest.TestCase):
         snapshot = session.snapshot()
         self.assertEqual(dict(snapshot.assignments), {1: 'A', 2: 'B'})
         self.assertEqual((snapshot.status, snapshot.message), (
-            'failed', 'No Automatic slots to fill; add Automatic Stratagem buttons'))
+            'failed', 'Add at least one Automatic Stratagem - Placeholder on this page in the same scan group.'))
         scanner.show_error.assert_called_once_with(duration=3)
         self.assertFalse(self.coordinator.operation_lock.locked())
 

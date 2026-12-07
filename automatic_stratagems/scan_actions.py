@@ -539,8 +539,9 @@ class AutomaticStratagemScanner(ScanActionBase):
                                           "Tap opens this button's saved page, or scans to create it. "
                                           "Back keeps it. Hold deletes it and scans a new page.")))
         else:
-            rows.append(Adw.ActionRow(title='Tap to scan · Hold to clear',
-                                      subtitle='Scan and clear change assignments only for this page and group. Slot and color settings stay.'))
+            guidance = ('Scan and clear affect only this page and group. Slot and color settings stay.'
+                        if generated else scan_lifecycle.PLACEHOLDER_SETUP_HINT)
+            rows.append(Adw.ActionRow(title='Tap to scan · Hold to clear', subtitle=guidance))
         attempt = getattr(self, '__dict__', {}).get('_scan_attempt')
         if mode == 'new_page':
             message = attempt.message if isinstance(attempt, scan_lifecycle.page_attempts.ScanAttempt) else ''
@@ -615,7 +616,7 @@ class AutomaticStratagem(ScanActionBase):
             'color_filter', SLOT_COLORS[row.get_selected()]))
         rows.append(color)
         rows.append(Adw.ActionRow(title='Tap to execute or scan · Hold to rescan',
-                                  subtitle='Tap an assigned slot to execute. Tap an empty slot or hold any Auto button to scan this group.'))
+                                  subtitle='Tap an assigned placeholder to call its stratagem. Tap an empty placeholder or hold any placeholder to scan this group.'))
         resolved = self.slot()
         snapshot = self.coordinator.session(self).snapshot()
         key = snapshot.assignments.get(resolved)

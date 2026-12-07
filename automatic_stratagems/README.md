@@ -20,27 +20,28 @@ images of the game screen through Gamescope or your screenshot hotkey.
 
    Other keys, scripts, and folders are covered in
    [Capture sources](#capture-sources).
-4. Drag **Automatic Stratagem Page** onto your deck.
+4. Select an empty key in StreamController, click **Add Action**, and choose
+   **Automatic Stratagem**.
 5. In the game, open the stratagem selection screen or expand the in-mission
    stratagem menu, then tap the button. It scans the screen and opens a page
    filled with your stratagems. Tap one to call it; tap **Back** to return.
 
-   ![A generated Automatic Stratagem Page on a 15-key deck](docs/images/generated-page.png)
+   ![A generated stratagem page on a 15-key deck](docs/images/generated-page.png)
 
 Your ordinary stratagem buttons keep working whether or not this feature is on.
 
 ## Using it
 
-- **The generated page.** The first tap on **Automatic Stratagem Page** scans
+- **The generated page.** The first tap on **Automatic Stratagem** scans
   and creates the page. Later taps reopen it without scanning. Hold the button
   to scan again and replace the page.
-- **Fixed slots on your own page.** Add **Automatic Stratagem Scanner** and
-  several **Automatic Stratagem** buttons to any page. Tap the scanner to fill
-  the Automatic Stratagem buttons. Give a button an **Automatic slot** number
+- **Fixed slots on your own page.** Add **Automatic Stratagem - Scanner** and
+  at least one **Automatic Stratagem - Placeholder** to the same page and
+  scan group. Tap the scanner to fill the placeholders. Set **Automatic slot**
   to pin a position, or a **Color filter** (Any, Red, Blue, Green, Yellow) so
   it only takes stratagems of that icon color.
-- **Rescanning.** Tap an empty Automatic Stratagem button to scan, or hold any
-  Automatic Stratagem button to rescan. Hold the scanner to clear the page's
+- **Rescanning.** Tap an empty placeholder to scan, or hold any
+  placeholder to rescan. Hold the scanner to clear the page's
   assignments. Hold the page button to regenerate its page.
 - **Selection screen or mission menu.** Scan the loadout selection screen
   before a mission, or the expanded stratagem menu during one. The plugin
@@ -332,36 +333,34 @@ Tesseract and English data. Neither profile changes recognition thresholds.
 
 Pick an action by where the stratagems should go:
 
-- **Automatic Stratagem Page:** one button that scans and opens its own
-  generated page, with nothing to lay out
-- **Automatic Stratagem Scanner** with **Automatic Stratagem** buttons: fill
-  slots on a page you design. The scanner scans and assigns; each Automatic
-  Stratagem button holds one assignment and calls it when tapped
-- **Automatic Stratagem** buttons on their own also work: tapping an empty one
-  scans its group
+- **Automatic Stratagem** opens its own generated page. Choose this for a
+  one-button setup
+- **Automatic Stratagem - Placeholder** holds one stratagem on a page you
+  design. Tap an empty placeholder to scan its group
+- **Automatic Stratagem - Scanner** fills the placeholders in its group
 
 To fill an existing page, give the scanner and its slots the same **Scan
 group** and leave **Automatic slot** at `-1` for automatic numbering.
 
 | Action | Tap | Hold |
 | --- | --- | --- |
-| **Automatic Stratagem Page** | Scan, create, and open a page when no cache exists; otherwise reopen it without scanning | Scan and open a replacement cache |
-| **Automatic Stratagem Scanner** | Replace assignments for the current page and group | Clear assignments for the current page and group |
-| **Automatic Stratagem** | Execute an assignment, or scan its group when empty | Scan its group, assigned or empty |
+| **Automatic Stratagem** | Create a page on the first scan, then reopen it on later taps | Scan and open a replacement cache |
+| **Automatic Stratagem - Scanner** | Replace assignments for the current page and group | Clear assignments for the current page and group |
+| **Automatic Stratagem - Placeholder** | Execute an assignment, or scan its group when empty | Scan its group, assigned or empty |
 | **Back** | Return to the source and keep the generated page | None |
 
-- A generated page holds **Back**, a scanner, and Automatic Stratagem buttons
+- A generated page holds **Back**, a scanner, and placeholders
   on the remaining keys. It needs a deck with at least three keys. If the
   scan finds more stratagems than those keys, the page opens with what fits
   and the page button shows the failure
-- A **+** on Automatic Stratagem Page marks a missing cache; the plain icon
-  marks an existing cache
+- A **+** on the page button means it will scan on the next tap. The plain
+  icon opens the saved page
 - Back keeps the cache across app restarts and stays available while
   automatic scanning is disabled. Back is generated with the page and hidden
   from the action chooser
 - Only the button that starts a scan animates or shows a failure triangle.
   Page and scanner buttons keep the center label blank
-- A question-mark badge on an empty Automatic Stratagem slot means the latest
+- A question-mark badge on an empty placeholder means the latest
   completed scan was partial
 - Unconfirmed badges mean the latest scan did not confirm a previous
   assignment; tapping still executes it. Badges do not show cooldown state.
@@ -369,15 +368,14 @@ group** and leave **Automatic slot** at `-1` for automatic numbering.
   needed
 - Button settings explain the current assignment and uncertainty in text
 - A tap rejected while input is busy gives brief feedback on that button only
-- Existing **Automatic Stratagem Scanner** buttons configured for the former
+- Existing **Automatic Stratagem - Scanner** buttons configured for the former
   new-page mode keep compatible page-opening behavior
 
 ### Slots and groups
 
 - Leave **Automatic slot** at `-1` to allocate unique positive numbers in
   stable page order. Explicit slots (1–99) are reserved first. Moving a button
-  may change its automatic slot and gives an Automatic Stratagem Page button a
-  new cache
+  may change its automatic slot and gives a page button a new cache
 - **Scan group** (default `default`) matches exactly within the same deck and
   page. Finish a group edit with Apply, Enter, or leaving the field; typing
   alone does not change assignments or cancel a scan
@@ -398,7 +396,7 @@ group** and leave **Automatic slot** at `-1` for automatic numbering.
   stratagem whose icon has that color, and leaves uncertain matches empty. For
   example, keep red orbital and Eagle strikes in one row and green sentries in
   another. A stratagem with no free slot allowing its color did not fit
-- Each Automatic Stratagem Page button owns a separate cache, even when
+- Each page button owns a separate cache, even when
   several use the same group. Holding one leaves other page caches and source
   assignments unchanged
 
@@ -447,11 +445,10 @@ Correct the error and tap or hold again to retry.
   as partial. Check uncertain assignments and scan the intended game screen
   again.
 - **"N stratagems did not fit":** the scan found more stratagems than free
-  slots allow. The ones that fit are assigned; add Automatic Stratagem
-  buttons, or loosen a color filter, and scan again.
-- **"No Automatic slots to fill":** no Automatic Stratagem button in the
-  scanner's group is showing on the current page and key state. Existing
-  assignments are kept.
+  slots allow. Add more placeholders or loosen a color filter, then scan
+  again. The assignments that fit stay on the page.
+- **Scanner asks for a placeholder.** Add **Automatic Stratagem - Placeholder**
+  to a visible key on the same page. Its **Scan group** must match the scanner.
 - **Steam capture fails:** check `/dev/uinput` access, the configured keycode,
   and the Steam overlay. Steam creates the screenshot in its folder; safe
   cleanup removes it and its thumbnail when deletion is on.

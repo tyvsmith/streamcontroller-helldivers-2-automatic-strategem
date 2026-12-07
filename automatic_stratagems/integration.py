@@ -23,13 +23,13 @@ VISIBILITY_RETRY_MS = 250
 VISIBILITY_RETRY_LIMIT = 40
 
 ACTION_SPECS = {
-    'scanner': ("ScanStratagems", "Automatic Stratagem Scanner",
+    'scanner': ("ScanStratagems", "Automatic Stratagem - Scanner",
                 "automatic_stratagems/assets/icons/scan-update.png"),
-    'slot': ("AutomaticStratagem", "Automatic Stratagem",
+    'slot': ("AutomaticStratagem", "Automatic Stratagem - Placeholder",
              "automatic_stratagems/assets/icons/auto-any.png"),
     'back': ("TemporaryScanBack", "Temporary Scan Back",
              "automatic_stratagems/assets/icons/_stepbakcward.png"),
-    'page': ("AutoStratagems", "Automatic Stratagem Page",
+    'page': ("AutoStratagems", "Automatic Stratagem",
              "automatic_stratagems/assets/icons/scan-new-page.png"),
 }
 
