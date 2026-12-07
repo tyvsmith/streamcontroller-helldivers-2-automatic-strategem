@@ -2,6 +2,10 @@
 
 Scan the loadout screen or expanded mission HUD to assign stratagems to Stream Deck buttons.
 
+The companion requires the [original HELLDIVERS 2 StreamController plugin](https://github.com/jslay88/streamcontroller_helldivers_2) to be installed and enabled. That plugin supplies the catalog, icons, names and keyboard settings, and executes each stratagem.
+
+To test the feature inside HELLDIVERS 2 itself, use the embedded build. The build script copies `automatic_stratagems/` and its embedded adapter into a pinned copy of the original plugin and patches its entry point to register the actions and settings. StreamController loads the result as one plugin.
+
 | Distribution | Plugin settings | Catalog and input |
 | --- | --- | --- |
 | Companion | Capture and scanner controls are always visible | Uses the active HELLDIVERS 2 plugin |

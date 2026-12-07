@@ -1,12 +1,13 @@
 # Try the local builds
 
-Start in the independent repository. Set `artifacts` to the directory containing the two install ZIPs. Use a clean upstream checkout at the pinned revision.
+From a clean checkout of this repository, build the install ZIPs against the pinned upstream revision.
 
 ```sh
 work=$(mktemp -d)
 git clone https://github.com/jslay88/streamcontroller_helldivers_2 "$work/upstream"
 git -C "$work/upstream" checkout --detach e9eaa2e25ae8298342ca2c5adb94c87022c9244e
-artifacts="$PWD/dist"
+artifacts="$work/artifacts"
+python tools/build-artifacts.py --upstream "$work/upstream" --output "$artifacts"
 ```
 
 ## Launch a mode
@@ -25,7 +26,6 @@ Open **Settings → Plugins**. Companion controls appear immediately. Embedded s
 ## Rebase the embedded patch
 
 ```sh
-python tools/build-artifacts.py --upstream "$work/upstream" --output "$work/rebuilt-zips"
 python tools/build-embedded.py --upstream "$work/upstream" --output "$work/embedded"
 ```
 
