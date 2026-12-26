@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Stage a StreamController plugin with a locally built or prebuilt Go CLI.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+out=$root/dist/net_ty_helldivers_2_companion
+mkdir -p "$root/dist"
+stage=$(mktemp -d "$root/dist/build.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+if [[ -n ${HD2_CLI:-} ]]; then
+    install -m755 "$HD2_CLI" "$stage/hd2-stratagem-util"
+else
+    (cd "${HD2_GO_SOURCE:-../hd2-stratagem-util}" && CGO_ENABLED=0 go build -o "$stage/hd2-stratagem-util" .)
+fi
+"$stage/hd2-stratagem-util" version
+cp -r LICENSE README.md main.py core.py scan.py __init__.py manifest.json locales store starter.scpage "$stage"
+mkdir "$stage/plugin_adapters"
+cp plugin_adapters/{__init__,companion}.py "$stage/plugin_adapters"
+cd automatic_stratagems
+mkdir -p "$stage/automatic_stratagems/scanner"
+cp -r *.py assets shared hostexec "$stage/automatic_stratagems/"
+mkdir "$stage/automatic_stratagems/provision"
+cp provision/{__init__,scanner_runtime}.py "$stage/automatic_stratagems/provision/"
+cp -r scanner/{__init__.py,__main__.py,capture,capture_backends.py,errors.py,image_decode.py,image_source.py,limits.py,resources.py,scan_game.py,screenshot_capture.py} "$stage/automatic_stratagems/scanner/"
+find "$stage" -type d -name __pycache__ -prune -exec rm -rf {} +
+rm -rf "$out"
+mv "$stage" "$out"

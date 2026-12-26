@@ -29,13 +29,13 @@
   "expected": {
     "mode": "mission",
     "ids": [
-      "Reinforce",
+      "ReinforcementBeacon",
       "SOSBeacon",
-      "Resupply",
-      "EagleNapalmAirstrike",
+      "AmmoRack",
+      "EagleNapalmStrike",
       "Autocannon",
-      "GuardDog",
-      "EMSMortarSentry"
+      "Drone_Liberator",
+      "EMSSentry"
     ]
   }
 }

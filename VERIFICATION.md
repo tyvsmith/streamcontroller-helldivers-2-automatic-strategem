@@ -1,3 +1,5 @@
+> Historical documentation for the Python scanner. See the repository README for the standalone Go build.
+
 # Common-core release verification
 
 ## Source and scope

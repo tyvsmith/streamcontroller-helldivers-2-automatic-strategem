@@ -13,7 +13,7 @@ import os
 
 from gi.repository import Adw, Gio, Gtk
 
-from .provision.runtime_install import FEATURE_SETTING, read_status
+from .host import FEATURE_SETTING
 
 
 SECTION_TITLE = "Automatic stratagem settings"
@@ -59,13 +59,13 @@ def build_enable_row(integration):
     return row
 
 
-PREPARING_TEXT = "Preparing the scanner runtime…"
+PREPARING_TEXT = "Reading the game catalog…"
 VERIFIED_STATES = ("ready", "installed")
 
 
 def setup_status_text(plugin):
     """Describe the last recorded scanner preparation for the settings row."""
-    return _status_text(read_status(plugin.PATH))
+    return _status_text(plugin.host.status)
 
 
 def _status_text(record):
@@ -78,14 +78,13 @@ def _status_text(record):
     if state == "error":
         return f"Preparation failed: {record.get('error')}"
     if state in VERIFIED_STATES:
-        return (f"Ready: {record.get('profile')} runtime verified "
-                f"{record.get('updated_at')}.")
+        return record["detail"]
     return "The scanner runtime state is unknown."
 
 
 def build_setup_row(integration):
     row = Adw.ActionRow(title="Scanner setup")
-    button = Gtk.Button(label="Run setup", valign=Gtk.Align.CENTER)
+    button = Gtk.Button(label="Refresh catalog", valign=Gtk.Align.CENTER)
     button.connect("clicked", integration.prepare_runtime)
     row.add_suffix(button)
     integration.setup_row = row
@@ -95,12 +94,7 @@ def build_setup_row(integration):
 
 
 def refresh_setup_row(integration):
-    """Show the recorded status, and offer Run setup only when it can help.
-
-    The record is the only check: verifying the runtime runs a child
-    preflight, too slow for the GTK thread. A runtime that breaks after a
-    verified record is repaired by the next scan, which records the outcome.
-    """
+    """Show the latest catalog refresh status without blocking GTK."""
     row = integration.setup_row
     if row is None:
         return
@@ -108,7 +102,7 @@ def refresh_setup_row(integration):
         text = summary = PREPARING_TEXT
         needs_action = False
     else:
-        record = read_status(integration.plugin.PATH)
+        record = integration.host.status
         if integration.setup_failure:
             prior_status, message = integration.setup_failure
             if record == prior_status:
@@ -121,7 +115,8 @@ def refresh_setup_row(integration):
                         (record is None
                          or record.get("state") not in VERIFIED_STATES))
     row.set_subtitle(text)
-    integration.setup_button.set_visible(needs_action)
+    integration.setup_button.set_visible(True)
+    integration.setup_button.set_sensitive(not integration.preparing)
     section = integration.settings_section
     if section is None:
         return

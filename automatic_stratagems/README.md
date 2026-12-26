@@ -1,3 +1,5 @@
+> Historical documentation for the Python scanner. See the repository README for the standalone Go build.
+
 # Automatic Stratagem Detection (Beta)
 
 Automatic stratagem detection reads the stratagems you have equipped in

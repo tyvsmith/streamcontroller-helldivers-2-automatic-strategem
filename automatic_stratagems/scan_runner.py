@@ -13,8 +13,7 @@ import time
 
 from .capture_source import MAX_SOURCE_STRING, source_arguments
 from .host_commands import (create_host_job, host_job_environment)
-from .provision.scanner_runtime import (ScanSetupError, resolve_scanner_runtime,
-                                         scanner_preflight_command)
+from .provision.scanner_runtime import ScanSetupError, resolve_scanner_runtime
 from .scan_diagnostics import (close_diagnostic_run, prepare_diagnostic_run,
                                prune_diagnostics)
 from .shared.fs import read_bounded_stream
@@ -255,7 +254,7 @@ def _job_context(required, hard_timeout, owner_id, cache_root):
 
 
 def _child_environment(runtime, upstream_path, owner_id, cache_root):
-    return {**runtime.env, 'HD2_UPSTREAM': str(upstream_path),
+    return {**runtime.env, 'HD2_CATALOG': str(upstream_path),
             'HD2_OWNER_ID': owner_id, 'HD2_CACHE_ROOT': str(cache_root)}
 
 
@@ -273,7 +272,7 @@ def check_scan_setup(root, *, flatpak=None, backend="auto", cancel_event=None,
     runtime = resolve_scanner_runtime(root, flatpak=flatpak)
     environment = _child_environment(runtime, upstream_path, owner_id, cache_root)
     code, _, stderr = _run_owned(
-        scanner_preflight_command(root, runtime), cwd=root, timeout=15,
+        [str(root / 'hd2-stratagem-util'), 'version'], cwd=root, timeout=15,
         cancel_event=cancel_event, stdout_limit=16 * 1024,
         stderr_limit=16 * 1024, env=environment)
     if code:

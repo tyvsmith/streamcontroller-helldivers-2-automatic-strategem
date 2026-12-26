@@ -218,22 +218,16 @@ class WorkerTests(ScanLifecycleTestCase):
         self.assertEqual(self.events, ['queue', 'release'])
 
     def test_setup_and_scan_failures_are_queued_as_messages(self):
-        error = self.mod.ScanSetupError('runtime is absent')
-        for failure, expected in ((error, 'prepared'), (RuntimeError('crashed'), 'crashed')):
+        from automatic_stratagems.scan_runner import ScanSetupError
+        for failure in (ScanSetupError('missing CLI'), RuntimeError('crashed')):
             with self.subTest(failure=failure):
                 self.reset_host()
                 self.queued.clear()
                 _, _, operation = self.scan()
                 with patch.object(self.mod, 'catalog_colors', return_value={}), \
-                     patch.object(self.mod, 'run_scan', side_effect=failure), \
-                     patch.object(self.mod.runtime_preparation, 'prepare_after_setup_failure',
-                                  return_value='prepared') as message:
+                     patch.object(self.mod, 'run_scan', side_effect=failure):
                     self.lifecycle._run_scan_worker(self.action, operation)
-                self.assertEqual(self.queued[0][1], (None, expected))
-                if failure is error:
-                    message.assert_called_once_with(self.host.plugin, error)
-                else:
-                    message.assert_not_called()
+                self.assertEqual(self.queued[0][1], (None, str(failure)))
 
     def test_a_cancelled_worker_queues_nothing_and_still_finalizes_once(self):
         _, _, operation = self.scan()

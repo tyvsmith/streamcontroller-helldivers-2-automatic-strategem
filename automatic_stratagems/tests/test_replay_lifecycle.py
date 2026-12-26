@@ -11,7 +11,6 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-from PIL import Image
 
 from automatic_stratagems import scan_runner
 from automatic_stratagems.scan_session import ScanSession
@@ -21,7 +20,6 @@ from .test_temporary_scan_page import Deck, PageManager
 from automatic_stratagems.tests.package_loader import PACKAGE
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURES = Path(__file__).parent / 'fixtures'
 
 
 class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
@@ -32,7 +30,9 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.root = Path(temporary.name)
         self.plugin.PATH = str(ROOT)
         self.plugin.upstream_path = str(catalog_root())
-        self.plugin.stratagems = json.loads((catalog_root() / 'assets/data/stratagems.json').read_text())
+        from automatic_stratagems.go_cli import entries
+        items = entries(json.loads((catalog_root() / 'catalog.json').read_bytes()))
+        self.plugin.stratagems = {k: v['directions'] for k, v in items.items()}
         self.source = self.root / 'source.json'
         self.source.write_text('{"keys": {}}')
         self.deck = Deck(self.source)
@@ -49,7 +49,7 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.coordinator.actions.add(self.opener)
         source_session = self.coordinator.session(self.opener)
         token = source_session.begin([99])
-        source_session.finish(token, {'status': 'matched', 'rows': [{'id': 'MachineGun'}]},
+        source_session.finish(token, {'status': 'matched', 'rows': [{'id': 'Railgun'}]},
                               self.plugin.stratagems)
         self.coordinator.registry.persist(self.opener, source_session)
         self.source_state = self.coordinator.store.path(self.coordinator.identity(self.opener))
@@ -61,14 +61,8 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.launch_gate = threading.Event()
         self.launch_gate.set()
         self.addCleanup(self.cleanup_workers)
-        manifest = json.loads((FIXTURES / 'manifest.json').read_text())
-        dataset = next(item for item in manifest['datasets'] if item['id'] == 'mission-panels')
-        self.expected = dataset['expected_ids']['18n2fofu.png']
-        self.image_path = self.root / 'replay.png'
-        with Image.open(FIXTURES / 'mission-panels/18n2fofu.png') as panel:
-            image = Image.new('RGB', (5120, 2160))
-            image.paste(panel, (0, 0))
-            image.save(self.image_path)
+        self.expected = json.loads((ROOT / 'fixtures/manifest.json').read_text())['expected']['ids']
+        self.image_path = ROOT / 'fixtures/hud.jpg'
 
     def cleanup_workers(self):
         self.coordinator.cancel_all()
@@ -99,7 +93,7 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
             return worker
 
         command = [sys.executable, '-m', 'automatic_stratagems.scanner',
-                   '--image', str(self.image_path), '--no-cache', '--workers', '1', '--json']
+                   '--image', str(self.image_path), '--workers', '1', '--json']
         # Replace live acquisition and its prerequisites; keep recognition,
         # process supervision, report validation, sessions, and persistence real.
         for replacement in (
@@ -158,7 +152,7 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         identity = dict(deck=self.deck.serial_number(), page=cached, group='default')
         state = ScanSession()
         token = state.begin([1])
-        state.finish(token, {'status': 'matched', 'rows': [{'id': 'Reinforce'}]}, self.plugin.stratagems)
+        state.finish(token, {'status': 'matched', 'rows': [{'id': 'ReinforcementBeacon'}]}, self.plugin.stratagems)
         self.coordinator.registry.write_state(identity, state)
         page_bytes = Path(cached).read_bytes()
         state_bytes = self.coordinator.store.path(identity).read_bytes()

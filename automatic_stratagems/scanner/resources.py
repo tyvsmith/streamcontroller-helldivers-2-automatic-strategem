@@ -7,9 +7,9 @@ from ..shared.identity import installed_owner, validate_owner
 
 
 def catalog_root():
-    path = os.environ.get('HD2_UPSTREAM')
+    path = os.environ.get('HD2_CATALOG')
     if not path:
-        raise ValueError('Set HD2_UPSTREAM to the HELLDIVERS 2 catalog directory.')
+        raise ValueError('Set HD2_CATALOG to the Go catalog directory.')
     return Path(path)
 
 

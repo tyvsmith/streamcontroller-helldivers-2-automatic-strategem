@@ -75,11 +75,14 @@ class OptionalIntegrationTests(unittest.TestCase):
         contract = importlib.import_module(package_loader.plugin_module('automatic_stratagems.host'))
         host_module = ModuleType(plugin_module('plugin_adapters.companion'))
         class Host:
-            def __init__(self, config, manager, disabled):
+            def __init__(self, config, plugin):
+                self.status = None
+                self.close = Mock()
                 self.config = config
             def refresh_resources(self):
                 return contract.ResourceView(1, ROOT, {'Railgun': ('UP',)}, {}, True)
         host_module.CompanionHost = Host
+        host_module.MODIFIERS = ("KEY_LEFTCTRL",)
         input_module.KeyAction = type('KeyAction', (), {
             'show_error': lambda self, duration=-1: None})
         gi = ModuleType('gi')
@@ -162,7 +165,7 @@ class OptionalIntegrationTests(unittest.TestCase):
             modules[plugin_module(
                 f'automatic_stratagems.{missing_optional}')] = None
         sys.modules.pop(main_name, None)
-        with patch.dict(sys.modules, modules):
+        with patch.dict(sys.modules, modules), patch("threading.Thread.start"):
             module = importlib.import_module(main_name)
             plugin = module.CompanionPlugin()
         self.addCleanup(sys.modules.pop, main_name, None)
@@ -494,11 +497,10 @@ class OptionalIntegrationTests(unittest.TestCase):
         self.assertEqual(saved.get('scan_workers'), 8)
         row.add_suffix.assert_called_once_with(spin)
 
-    def test_companion_uses_upstream_catalog_and_delegates_to_coordinator(self):
+    def test_companion_uses_local_catalog_and_delegates_to_coordinator(self):
         _, plugin = self.import_without_automatic_actions()
         self.assertEqual(plugin.scan_coordinator.resources.stratagems, {'Railgun': ('UP',)})
         self.assertIs(plugin.scan_coordinator.host, plugin.host)
-        self.assertTrue(plugin.dependency.upstream_ready)
         self.assertEqual(plugin.scan_coordinator.resources.root, ROOT)
         self.assertNotIn('net_ty_helldivers_2_companion::Railgun', plugin.action_holders)
 
@@ -585,20 +587,6 @@ class OptionalIntegrationTests(unittest.TestCase):
                             is module.create_integration.__globals__['UnavailableAutomaticAction']
                             for action_id in automatic_ids))
 
-    def test_fallback_keeps_dependency_recovery_independent_of_scanner_failure(self):
-        _, plugin = self.import_without_automatic_actions(missing_optional='scan_actions')
-        self.assertTrue(plugin.dependency.upstream_ready)
-        self.assertFalse(plugin.scan_coordinator.enabled)
-        with patch.object(plugin.host, 'refresh_resources',
-                          side_effect=plugin._automatic_integration.resources_changed.__globals__[
-                              'FeatureUnavailable']('Dependency disabled')):
-            plugin.dependency.retry()
-        self.assertIn('Dependency disabled', plugin.dependency.message)
-        self.assertFalse(plugin.dependency.upstream_ready)
-        plugin.dependency.retry()
-        self.assertTrue(plugin.dependency.upstream_ready)
-        self.assertIn('Automatic scanning unavailable', plugin.scan_coordinator.compatibility_error)
-
     def test_feature_fallback_registers_all_stable_actions_directly(self):
         module, plugin = self.import_without_automatic_actions(
             missing_optional='scan_actions')
@@ -658,370 +646,6 @@ class OptionalIntegrationTests(unittest.TestCase):
                 self.target()
 
         return InlineThread
-
-    def prepared_integration(self):
-        _, plugin = self.import_without_automatic_actions()
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        plugin.PATH = directory.name
-        values = {}
-        plugin.get_settings = lambda: dict(values)
-        plugin.set_settings = lambda updated: (values.clear(),
-                                               values.update(updated))
-        integration = plugin._automatic_integration
-        integration.coordinator = Mock()
-        plugin.scan_coordinator = integration.coordinator
-        return plugin, integration, self.feature_namespace(integration)
-
-    def test_enabling_the_feature_prepares_the_scanner_runtime(self):
-        plugin, integration, feature = self.prepared_integration()
-        row = Mock()
-        row.get_active.return_value = True
-
-        ensure = Mock()
-        with patch.object(feature['runtime_preparation'],
-                          'ensure_scanner_runtime', ensure), \
-             patch.dict(feature, {'Thread': self.inline_thread()}):
-            integration._automatic_changed(row, None)
-
-        ensure.assert_called_once_with(
-            plugin.PATH, {'automatic_stratagems_enabled': True}, config=integration.host.config)
-
-    def test_disabling_the_feature_does_not_prepare_the_scanner_runtime(self):
-        _, integration, feature = self.prepared_integration()
-        row = Mock()
-        row.get_active.return_value = False
-
-        ensure = Mock()
-        with patch.object(feature['runtime_preparation'],
-                          'ensure_scanner_runtime', ensure), \
-             patch.dict(feature, {'Thread': self.inline_thread()}):
-            integration._automatic_changed(row, None)
-
-        ensure.assert_not_called()
-
-    def test_the_setup_status_reports_the_recorded_failure(self):
-        _, integration, feature = self.prepared_integration()
-        record = {'schema_version': 1, 'state': 'error', 'profile': 'flatpak',
-                  'error': 'Cannot download scanner runtime source',
-                  'updated_at': '2026-09-12T00:00:00Z'}
-
-        with patch.object(feature['settings_rows'], 'read_status',
-                          lambda root: record):
-            text = integration.setup_status_text()
-
-        self.assertIn('Cannot download scanner runtime source', text)
-
-    def test_the_setup_status_reports_a_runtime_that_was_never_prepared(self):
-        _, integration, feature = self.prepared_integration()
-
-        with patch.object(feature['settings_rows'], 'read_status',
-                          lambda root: None):
-            text = integration.setup_status_text()
-
-        self.assertIn('not been prepared', text)
-
-    def test_the_setup_row_prepares_the_scanner_runtime_on_demand(self):
-        plugin, integration, feature = self.prepared_integration()
-        button = Mock()
-        settings_rows = feature['settings_rows']
-
-        ensure = Mock()
-        with patch.object(settings_rows.Adw, 'ActionRow', return_value=Mock()), \
-             patch.object(settings_rows.Gtk, 'Button', return_value=button), \
-             patch.object(settings_rows, 'read_status', lambda root: None):
-            integration._setup_row()
-        handler = button.connect.call_args.args[1]
-
-        with patch.object(feature['runtime_preparation'],
-                          'ensure_scanner_runtime', ensure), \
-             patch.dict(feature, {'Thread': self.inline_thread()}):
-            handler(button)
-
-        ensure.assert_called_once_with(plugin.PATH, {}, config=integration.host.config)
-
-    def test_unrecorded_setup_failure_stays_visible_and_retryable(self):
-        integration, row, button, feature = self.built_setup_row(None)
-        with patch.dict(feature, {'Thread': self.inline_thread()}), patch.object(
-                feature['runtime_preparation'], 'ensure_scanner_runtime',
-                side_effect=OSError('scanner directory unavailable')):
-            integration.prepare_runtime()
-        feature['GLib'].idle_add.call_args.args[0]()
-        self.assertIn('scanner directory unavailable', row.set_subtitle.call_args.args[0])
-        button.set_visible.assert_called_with(True)
-
-    def test_a_second_preparation_is_ignored_while_one_is_running(self):
-        _, integration, feature = self.prepared_integration()
-        started = []
-
-        class PendingThread:
-            def __init__(self, target=None, daemon=None, name=None):
-                self.target = target
-
-            def start(self):
-                started.append(self.target)
-
-        with patch.dict(feature, {'Thread': PendingThread}):
-            integration.prepare_runtime()
-            integration.prepare_runtime()
-
-        self.assertEqual(len(started), 1)
-
-    def built_setup_row(self, record, *, enabled=True, preparing=False):
-        """Build the setup row against `record`; return (integration, row, button, feature)."""
-        _, integration, feature = self.prepared_integration()
-        integration.coordinator.enabled = enabled
-        integration.preparing = preparing
-        row, button = Mock(), Mock()
-        settings_rows = feature['settings_rows']
-        with patch.object(settings_rows.Adw, 'ActionRow', return_value=row), \
-             patch.object(settings_rows.Gtk, 'Button', return_value=button), \
-             patch.object(settings_rows, 'read_status', lambda root: record):
-            integration._setup_row()
-        return integration, row, button, feature
-
-    @staticmethod
-    def status(state, **values):
-        return {'schema_version': 1, 'state': state, 'profile': 'native',
-                'error': None, 'updated_at': '2026-09-12T00:00:00Z', **values}
-
-    def test_run_setup_is_offered_only_when_the_runtime_needs_action(self):
-        cases = {
-            'never prepared': (None, True),
-            'failed': (self.status('error', error='pip failed'), True),
-            'unknown state': (self.status('mystery'), True),
-            'not prepared while off': (self.status('disabled'), True),
-            'ready': (self.status('ready'), False),
-            'installed': (self.status('installed'), False),
-        }
-        for name, (record, visible) in cases.items():
-            with self.subTest(name):
-                _, row, button, _ = self.built_setup_row(record)
-                button.set_visible.assert_called_with(visible)
-                row.add_suffix.assert_called_once_with(button)
-
-    def test_run_setup_is_hidden_while_the_feature_is_switched_off(self):
-        for record in (None, self.status('error', error='pip failed')):
-            with self.subTest(record=record):
-                _, _, button, _ = self.built_setup_row(record, enabled=False)
-                button.set_visible.assert_called_with(False)
-
-    def test_run_setup_is_hidden_while_preparation_runs(self):
-        _, row, button, _ = self.built_setup_row(None, preparing=True)
-
-        button.set_visible.assert_called_with(False)
-        row.set_subtitle.assert_called_with("Preparing the scanner runtime…")
-
-    def test_starting_preparation_hides_run_setup(self):
-        integration, row, button, feature = self.built_setup_row(None)
-
-        with patch.dict(feature, {'Thread': Mock()}):
-            integration.prepare_runtime()
-
-        button.set_visible.assert_called_with(False)
-        row.set_subtitle.assert_called_with("Preparing the scanner runtime…")
-
-    def run_preparation(self, before, after):
-        """Prepare from the button with `before` recorded; return the refreshed button."""
-        integration, row, button, feature = self.built_setup_row(before)
-        settings_rows = feature['settings_rows']
-        glib = feature['GLib']
-        glib.idle_add.reset_mock()
-        with patch.dict(feature, {'Thread': self.inline_thread()}), \
-             patch.object(feature['runtime_preparation'],
-                          'ensure_scanner_runtime', Mock(return_value=after)):
-            integration.prepare_runtime()
-        refresh = glib.idle_add.call_args.args[0]
-        with patch.object(settings_rows, 'read_status', lambda root: after):
-            self.assertFalse(refresh())
-        return row, button
-
-    def test_a_successful_preparation_hides_run_setup(self):
-        row, button = self.run_preparation(
-            self.status('error', error='pip failed'), self.status('installed'))
-
-        button.set_visible.assert_called_with(False)
-        self.assertIn('Ready', row.set_subtitle.call_args.args[0])
-
-    def test_a_failed_preparation_shows_run_setup(self):
-        row, button = self.run_preparation(
-            None, self.status('error', error='pip failed'))
-
-        button.set_visible.assert_called_with(True)
-        self.assertIn('pip failed', row.set_subtitle.call_args.args[0])
-
-    def test_switching_the_feature_off_hides_run_setup(self):
-        integration, _, button, feature = self.built_setup_row(None)
-        integration.settings_controls = [integration.setup_row]
-        integration.coordinator.enabled = False
-        switch = Mock()
-        switch.get_active.return_value = False
-        button.set_visible.reset_mock()
-
-        with patch.object(feature['settings_rows'], 'read_status',
-                          lambda root: None):
-            integration._automatic_changed(switch, None)
-
-        button.set_visible.assert_called_with(False)
-
-    def test_switching_the_feature_on_offers_run_setup_after_a_failure(self):
-        integration, _, button, feature = self.built_setup_row(
-            None, enabled=False)
-        integration.settings_controls = [integration.setup_row]
-        integration.coordinator.enabled = True
-        switch = Mock()
-        switch.get_active.return_value = True
-        button.set_visible.reset_mock()
-        failed = self.status('error', error='pip failed')
-
-        with patch.dict(feature, {'Thread': self.inline_thread()}), \
-             patch.object(feature['runtime_preparation'],
-                          'ensure_scanner_runtime', Mock(return_value=failed)):
-            integration._automatic_changed(switch, None)
-        button.set_visible.assert_called_with(False)
-        refresh = feature['GLib'].idle_add.call_args.args[0]
-        with patch.object(feature['settings_rows'], 'read_status',
-                          lambda root: failed):
-            refresh()
-
-        button.set_visible.assert_called_with(True)
-
-    def built_settings(self, record, *, enabled=True):
-        """Build every settings row against `record`; return (integration, rows, section, feature)."""
-        _, integration, feature = self.prepared_integration()
-        integration.coordinator.enabled = enabled
-        integration.coordinator.compatibility_error = None
-        settings_rows = feature['settings_rows']
-        integration.host.config = replace(integration.host.config, mode='embedded')
-        section = Mock()
-
-        def titled(**kwargs):
-            return Mock(title=kwargs.get('title'))
-
-        with patch.object(settings_rows.Adw, 'ExpanderRow',
-                          return_value=section) as expander, \
-             patch.object(settings_rows.Adw, 'SwitchRow', side_effect=titled), \
-             patch.object(settings_rows.Adw, 'ActionRow', side_effect=titled), \
-             patch.object(settings_rows.Adw, 'ComboRow', side_effect=titled), \
-             patch.object(settings_rows.Adw, 'EntryRow', side_effect=titled), \
-             patch.object(settings_rows, 'read_status', lambda root: record):
-            rows = integration.settings_rows()
-        expander.assert_called_once_with(title='Automatic stratagem settings')
-        return integration, rows, section, feature
-
-    def refresh_with(self, integration, feature, record):
-        with patch.object(feature['settings_rows'], 'read_status',
-                          lambda root: record):
-            integration.refresh_setup_row()
-
-    def test_only_the_enable_switch_sits_outside_the_settings_section(self):
-        _, rows, section, _ = self.built_settings(self.status('installed'))
-
-        self.assertEqual(len(rows), 2)
-        self.assertEqual(rows[0].title, 'Enable automatic stratagems')
-        self.assertIs(rows[1], section)
-        self.assertEqual(
-            [call.args[0].title for call in section.add_row.call_args_list],
-            ['Scanner setup', 'Scan workers', 'Screenshot capture', 'Trigger',
-             'Screenshot keycode', 'Absolute screenshot script path',
-             'Screenshot folder (blank: Steam folder)',
-             'Delete after successful scan', 'Screenshot setup'])
-
-    def test_disabling_collapses_an_expanded_setup_section(self):
-        integration, _, section, _ = self.built_settings(self.status('error', error='offline'))
-        section.set_expanded.assert_called_with(True)
-        integration.coordinator.enabled = False
-        switch = Mock()
-        switch.get_active.return_value = False
-        integration._automatic_changed(switch, None)
-        section.set_expanded.assert_called_with(False)
-
-    def test_a_later_success_replaces_an_unrecorded_setup_failure(self):
-        integration, row, button, feature = self.built_setup_row(None)
-        with patch.dict(feature, {'Thread': self.inline_thread()}), patch.object(
-                feature['runtime_preparation'], 'ensure_scanner_runtime',
-                side_effect=OSError('scanner directory unavailable')):
-            integration.prepare_runtime()
-        self.refresh_with(integration, feature, self.status('ready'))
-        self.assertIn('Ready', row.set_subtitle.call_args.args[0])
-        button.set_visible.assert_called_with(False)
-
-    def test_the_settings_section_follows_the_feature_switch(self):
-        for enabled in (True, False):
-            with self.subTest(enabled=enabled):
-                integration, _, section, _ = self.built_settings(
-                    self.status('installed'), enabled=enabled)
-                self.assertEqual(integration.settings_controls, [section])
-                section.set_sensitive.assert_called_with(enabled)
-
-    def test_the_section_subtitle_tracks_the_setup_status(self):
-        integration, _, section, feature = self.built_settings(
-            self.status('installed'))
-        self.assertIn('Ready', section.set_subtitle.call_args.args[0])
-
-        with patch.dict(feature, {'Thread': Mock()}):
-            integration.prepare_runtime()
-        section.set_subtitle.assert_called_with("Preparing the scanner runtime…")
-
-        integration.preparing = False
-        self.refresh_with(integration, feature,
-                          self.status('error', error='pip failed'))
-        self.assertIn('failed', section.set_subtitle.call_args.args[0])
-
-        self.refresh_with(integration, feature, None)
-        self.assertIn('not been prepared', section.set_subtitle.call_args.args[0])
-
-    def test_the_section_opens_on_build_when_setup_needs_action(self):
-        for record in (None, self.status('error', error='pip failed'),
-                       self.status('mystery')):
-            with self.subTest(record=record):
-                _, _, section, _ = self.built_settings(record)
-                section.set_expanded.assert_called_once_with(True)
-
-    def test_the_section_stays_collapsed_when_setup_is_verified(self):
-        for state in ('ready', 'installed'):
-            with self.subTest(state):
-                _, _, section, _ = self.built_settings(self.status(state))
-                self.assertNotIn(True, [call.args[0] for call in
-                                        section.set_expanded.call_args_list])
-
-    def test_the_section_stays_collapsed_while_the_feature_is_off(self):
-        _, _, section, _ = self.built_settings(None, enabled=False)
-
-        section.set_expanded.assert_not_called()
-
-    def test_the_section_opens_after_a_failed_preparation(self):
-        integration, _, section, feature = self.built_settings(
-            self.status('installed'))
-        failed = self.status('error', error='pip failed')
-        glib = feature['GLib']
-        glib.idle_add.reset_mock()
-
-        with patch.dict(feature, {'Thread': self.inline_thread()}), \
-             patch.object(feature['runtime_preparation'],
-                          'ensure_scanner_runtime', Mock(return_value=failed)):
-            integration.prepare_runtime()
-        section.set_expanded.assert_not_called()
-        refresh = glib.idle_add.call_args.args[0]
-        with patch.object(feature['settings_rows'], 'read_status',
-                          lambda root: failed):
-            refresh()
-
-        section.set_expanded.assert_called_once_with(True)
-
-    def test_the_section_opens_once_per_change_to_needing_action(self):
-        failed = self.status('error', error='pip failed')
-        integration, _, section, feature = self.built_settings(failed)
-
-        self.refresh_with(integration, feature, failed)
-        self.refresh_with(integration, feature, self.status('installed'))
-
-        section.set_expanded.assert_called_once_with(True)
-
-        self.refresh_with(integration, feature, failed)
-
-        self.assertEqual(section.set_expanded.call_count, 2)
-        section.set_expanded.assert_called_with(True)
 
     def test_unavailable_integration_keeps_disabled_settings_rows(self):
         _, plugin = self.import_without_automatic_actions(

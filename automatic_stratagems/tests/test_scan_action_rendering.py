@@ -99,7 +99,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
         token=s.begin([1],replace=True); s.fail(token,'capture failed')
         with patch.object(self.mod,'badged_icon') as badge, patch.object(self.host, 'dispatch') as execute:
             a.render()
-            badge.assert_called_once_with('/tmp/plugin/assets/icons/A.png', 'loaded')
+            badge.assert_called_once_with('/tmp/plugin/icons/A.png', 'loaded')
             a.on_key_down()
             a.on_key_short_up()
             execute.assert_called_once()

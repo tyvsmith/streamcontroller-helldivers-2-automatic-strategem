@@ -1,45 +1,19 @@
-"""Prepare the scanner runtime for the plugin and interpret the outcome."""
-from loguru import logger as log
+"""Refresh the game catalog off the GTK thread."""
+from loguru import logger
 
-from .provision.runtime_install import (
-    ensure_scanner_runtime, terminate_runtime_installs,
-)
-
-STOP_GRACE_SECONDS = 2.0
+from .go_cli import refresh
 
 
 def prepare_scanner_runtime(plugin):
-    """Prepare the runtime from the plugin's current settings; return the recorded status."""
-    return ensure_scanner_runtime(plugin.PATH, plugin.get_settings(),
-                                  config=plugin._automatic_integration.host.config)
-
-
-def stop_runtime_install(grace=STOP_GRACE_SECONDS):
-    """Stop a running native install at plugin shutdown; True when nothing is left running.
-
-    The preparation thread is not joined: once pip exits, it records the failed
-    install and ends on its own.
-    """
+    host = plugin.host
     try:
-        return terminate_runtime_installs(grace=grace)
+        host.prepare_keyboard()
+        warning = refresh(host.root)
+        view = host.refresh_resources()
+        host.status = dict(state='installed', detail=warning or f'{len(view.stratagems)} usable stratagems')
+        if host.keyboard is None:
+            host.status['detail'] += ' · Keyboard unavailable. Check /dev/uinput permissions.'
     except Exception as error:
-        log.warning('Unable to stop the scanner runtime install: {}', error)
-        return False
-
-
-def prepare_after_setup_failure(plugin, error):
-    """Install the scanner runtime after a scan setup failure; return the scan's message.
-
-    Runs on the scan worker thread in place of the scan, so the user scans
-    again once the runtime is ready. Preparation never runs while a scan can start.
-    """
-    try:
-        status = prepare_scanner_runtime(plugin)
-    except Exception as failure:
-        log.warning('Unable to prepare the scanner runtime: {}', failure)
-        return str(error)
-    if status.get('state') == 'installed':
-        return 'Scanner runtime prepared. Scan again.'
-    if status.get('state') == 'error':
-        return f"Scanner setup failed: {status.get('error')}"
-    return str(error)
+        host.status = dict(state='error', error=str(error))
+    logger.info('HD2 Companion catalog: {}', host.status)
+    return host.status

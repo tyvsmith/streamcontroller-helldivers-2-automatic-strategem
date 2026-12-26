@@ -307,6 +307,7 @@ class AutomaticIntegration(ResourceIntegration):
             integration = integration_ref()
             if integration is not None and not integration.closed:
                 integration.refresh_setup_row()
+                integration.resources_changed()
             return False
 
         try:
@@ -315,7 +316,7 @@ class AutomaticIntegration(ResourceIntegration):
             log.error(f"Unable to report the scanner runtime state: {error}")
 
     def _record_setup_failure(self, error):
-        self.setup_failure = (settings_rows.read_status(self.plugin.PATH), str(error))
+        self.setup_failure = (self.host.status, str(error))
 
     def refresh_setup_row(self):
         settings_rows.refresh_setup_row(self)
@@ -331,7 +332,7 @@ class AutomaticIntegration(ResourceIntegration):
 
     def shutdown(self, *, uninstall=False):
         self.closed = True
-        runtime_preparation.stop_runtime_install()
+        self.host.close()
         try:
             if not self.coordinator.shutdown():
                 log.error("Automatic scanner cleanup did not finish before shutdown deadline")

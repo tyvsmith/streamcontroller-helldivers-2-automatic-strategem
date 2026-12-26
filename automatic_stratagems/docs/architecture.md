@@ -1,3 +1,5 @@
+> Historical documentation for the Python scanner. See the repository README for the standalone Go build.
+
 # Automatic stratagems architecture
 
 Automatic stratagems maps an observed Helldivers 2 loadout to Stream Deck buttons.

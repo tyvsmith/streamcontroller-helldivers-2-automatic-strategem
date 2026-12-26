@@ -674,7 +674,7 @@ class AutomaticStratagem(ScanActionBase):
                          'AUTO', slot_label, 'See setup', center_size=28)
         elif key:
             view = self.coordinator.resources
-            path = str(Path(view.root) / 'assets/icons' / (key + '.png'))
+            path = str(Path(view.root) / 'icons' / (key + '.png'))
             if slot in snapshot.unconfirmed_slots:
                 self.set_media(image=badged_icon(path, view.generation).copy())
             else:

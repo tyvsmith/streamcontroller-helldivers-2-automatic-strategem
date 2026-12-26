@@ -27,7 +27,7 @@ def catalog_colors(root, keys, generation=None):
     colors = {}
     for key in keys:
         try:
-            colors[key] = icon_color(str(Path(root) / 'assets/icons' / (key + '.png')), generation)
+            colors[key] = icon_color(str(Path(root) / 'icons' / (key + '.png')), generation)
         except OSError:
             colors[key] = None
     return colors

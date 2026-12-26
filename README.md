@@ -1,56 +1,29 @@
 # HELLDIVERS 2 automatic stratagems
 
-Scan the loadout screen or expanded mission HUD to assign stratagems to Stream Deck buttons.
+Standalone StreamController plugin for Linux. The companion captures a Gamescope frame or screenshot. [hd2-stratagem-util](https://github.com/tyvsmith/hd2-stratagem-util) builds a catalog from the Steam installation and scans the image locally. The original HELLDIVERS 2 plugin is optional and can coexist.
 
-The companion requires the [original HELLDIVERS 2 StreamController plugin](https://github.com/jslay88/streamcontroller_helldivers_2) to be installed and enabled. That plugin supplies the catalog, icons, names and keyboard settings, and executes each stratagem.
+## Install
 
-To test the feature inside HELLDIVERS 2 itself, use the embedded build. The build script copies `automatic_stratagems/` and its embedded adapter into a pinned copy of the original plugin and patches its entry point to register the actions and settings. StreamController loads the result as one plugin.
+1. Run `tools/build-standalone` with the Go repo next to this checkout, or set `HD2_CLI` to an existing Linux executable.
+2. Quit StreamController. Back up the existing companion outside the plugins directory. Copy `dist/net_ty_helldivers_2_companion` into StreamController’s data/plugins folder.
+3. Restart StreamController. Open **HELLDIVERS 2 Companion** settings and check **Scanner setup**. Use **Refresh catalog** after a game update.
 
-| Distribution | Plugin settings | Catalog and input |
-| --- | --- | --- |
-| Companion | Capture and scanner controls are always visible | Uses the active HELLDIVERS 2 plugin |
-| Embedded | Turn on **Enable automatic stratagems** in HELLDIVERS 2 | Uses the included pinned upstream plugin |
+The Flatpak uses `flatpak-spawn --host` to run the packaged CLI for Steam access. Image matching runs inside the sandbox against the private catalog. StreamController supplies Pillow and evdev. Keyboard input requires writable /dev/uinput.
 
-[Build and try each distribution in an isolated StreamController instance](docs/embedded.md).
+## Use
 
-## Configure actions
+- Tap **Automatic Stratagem Scanner** to scan the current group. Hold to clear.
+- Tap **Automatic Stratagem** to execute its assignment or scan an empty slot. Hold to rescan. Configure groups, positions and color filters in action settings.
+- Tap **Automatic Stratagem Page** to create or reopen a cached page. Hold to regenerate. Use **Back** to return.
+- Use **Stratagem Hero** to toggle modifier-free input. The companion has its own direction, modifier, delay and label settings.
+- Choose Automatic, Gamescope or Screenshot in action settings. Configure the screenshot key or script, folder, cleanup and worker count in plugin settings.
 
-| Action | Tap | Hold |
-| --- | --- | --- |
-| Automatic Stratagem Scanner | Scan into the current group | Clear the group |
-| Automatic Stratagem | Execute its assignment or scan an empty slot | Rescan the group |
-| Automatic Stratagem Page | Create or reopen its cached page | Regenerate the page |
-| Temporary Scan Back | Return to the source page | |
+Use a centered, full game frame with the loadout or expanded mission HUD open. Only the primary player is scanned. Entries without icons or directions stay unassigned. Existing companion action IDs and pages remain valid. Rescan after upgrading if an old catalog ID has changed. Replace any original Hero toggle with the companion toggle.
 
-- choose Automatic, Gamescope or Screenshot capture in scanner or page action settings
-- configure the screenshot key or script, folder, cleanup and worker count in plugin settings
-- assign fixed slots, automatic positions, groups and color filters in action settings
-- open the game's selection screen or expanded mission HUD before scanning
-- use Back on generated pages to return to the original page
+To export a fixed page, run `python scan.py --capture hud.jpg --output page.json` from the built plugin. Import the JSON into StreamController.
 
-Both distributions retain their existing action IDs and saved pages. The companion also accepts the legacy **Scan saved HUD** action ID. The companion starter page pairs a live page button with the upstream Hero toggle.
+## Verify
 
-## Recover setup
+Build or copy the CLI into the repository root, set `HD2_CATALOG` to a generated catalog directory, then run `python -m unittest discover` and `python tools/fixture-smoke.py` with Pillow, evdev and loguru installed. The fixture checks calibration on one saved HUD. Game assets and the executable stay out of Git.
 
-The companion checks for HELLDIVERS 2 after plugin discovery and can install it through the Store. **Retry upstream check** rechecks the active plugin after a repair or restart. If installation fails, the dependency row shows the reason and links to the upstream project. Existing disabled or incompatible installations require repair or enablement in the Store.
-
-**Scanner setup** shows the scanner runtime's status. Select **Run setup** to repair it. Store installation prepares the companion scanner even when upgraded settings contain an old disabled flag. Embedded setup runs when enabled.
-
-## Execute assignments
-
-The registered upstream action handles direction keys, modifier, delay, labels and Hero mode. A completed callback confirms dispatch. Upstream can handle an input error internally, and game acceptance remains unknown.
-
-Each integration coordinates its own scans and slot presses. Ordinary upstream buttons and the other distribution can run during a scan. A resource replacement invalidates pending results. Reload the page or rescan after changing upstream labels. Restart StreamController after an upstream update that changes registered actions.
-
-## Existing installations
-
-A companion repository URL change keeps its owner ID, pages and settings. Migration applies only when moving *embedded* assignments into the companion. Stop StreamController, preview the changes, then apply if desired.
-
-```sh
-python tools/migrate-feature.py --data /path/to/StreamController/data
-python tools/migrate-feature.py --data /path/to/StreamController/data --apply
-```
-
-The migration backs up changed files and retains ordinary upstream actions and existing companion preferences.
-
-[Source provenance](docs/provenance.md) · [Verification report](VERIFICATION.md)
+For upgrades, `python tools/migrate-feature.py --data /path/to/data` previews copying input preferences and moving embedded automatic actions. Quit StreamController and add `--apply` to back up and apply those changes. Ordinary and custom buttons owned by the original plugin still need their owner. Store updates from main replace a local build.

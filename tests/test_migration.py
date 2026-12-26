@@ -34,7 +34,7 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(actions[0]['settings'], {'slot': 3, 'group': 'HD2'})
             self.assertEqual(actions[1]['id'], migration.UPSTREAM + '::MachineGun')
             settings = json.loads(target.read_text())['settings']
-            self.assertEqual(settings, {'scan_workers': 4, 'automatic_stratagems_enabled': True})
+            self.assertEqual(settings, {'scan_workers': 4, 'automatic_stratagems_enabled': True, 'key_delay': .03})
             backups = list((root / 'companion-migration-backups').glob('*/pages/HD2.json'))
             self.assertEqual(backups[0].read_text(), original)
             self.assertEqual(migration.migrate(root, True), [])

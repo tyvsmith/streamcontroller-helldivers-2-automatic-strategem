@@ -8,11 +8,11 @@ ROOT=catalog_root()
 
 class ArtworkTests(unittest.TestCase):
     def test_existing_pngs_supply_all_four_colors(self):
-        expected={'Reinforce':'yellow','Railgun':'blue','EagleStrafingRun':'red','MachineGunSentry':'green'}
+        expected={'ReinforcementBeacon':'yellow','Railgun':'blue','EagleAirSupport':'red','MachineGunSentry':'green'}
         self.assertEqual(catalog_colors(ROOT,expected),expected)
 
     def test_badge_changes_only_top_right_and_leaves_original_untouched(self):
-        path=str(ROOT/'assets/icons/Railgun.png')
+        path=str(ROOT/'icons/Railgun.png')
         before=Path(path).read_bytes()
         with Image.open(path) as original:
             original=original.convert('RGBA')

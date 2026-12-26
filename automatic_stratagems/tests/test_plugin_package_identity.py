@@ -29,8 +29,7 @@ PLUGIN_MODULES = (
     'automatic_stratagems.page_attempts',
     'automatic_stratagems.capture_source',
     'automatic_stratagems.temporary_scan_page',
-    'automatic_stratagems.provision.runtime_install',
-    'automatic_stratagems.provision.verify',
+    'automatic_stratagems.provision.scanner_runtime',
     'automatic_stratagems.scanner.errors',
     'automatic_stratagems.scanner.screenshot_capture',
 )

@@ -9,11 +9,10 @@ from loguru import logger as log
 
 from .capture_source import normalize_capture_backend, operation_source, source_identity
 from . import page_attempts
-from . import runtime_preparation
 from .scan_artwork import catalog_colors
 from .scan_operation import ScanOperation, ScanPlan
 from .scan_runner import (FLATPAK_TERMINATE_GRACE_SECONDS,
-                          TERMINATE_GRACE_SECONDS, ScanSetupError,
+                          TERMINATE_GRACE_SECONDS,
                           check_scan_setup, run_scan, scan_workers,
                           validate_image_source_report)
 from .streamcontroller_adapter import source_action_address
@@ -454,11 +453,6 @@ class ScanLifecycle:
                 report = run_scan(self.coordinator.plugin.PATH, **scan_kwargs)
             except CancelledError:
                 return
-            except ScanSetupError as error:
-                GLib.idle_add(
-                    partial(self._apply_scan_result, action, operation),
-                    None, runtime_preparation.prepare_after_setup_failure(
-                        self.coordinator.plugin, error))
             except Exception as error:
                 GLib.idle_add(
                     partial(self._apply_scan_result, action, operation),

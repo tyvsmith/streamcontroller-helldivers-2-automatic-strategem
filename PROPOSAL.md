@@ -1,3 +1,5 @@
+> Historical documentation for the Python scanner. See the repository README for the standalone Go build.
+
 # Standalone automatic stratagem companion
 
 ## Implemented

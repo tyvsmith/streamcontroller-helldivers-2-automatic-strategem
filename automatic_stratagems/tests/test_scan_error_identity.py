@@ -7,7 +7,6 @@ import unittest
 
 from automatic_stratagems.scanner.errors import ScanError
 from automatic_stratagems.scanner import capture_backends, image_source, scan_game
-from automatic_stratagems.scanner import selection_layout
 from automatic_stratagems.scanner.capture import command, gamescope
 from automatic_stratagems.scanner.capture import (screenshot_detect, screenshot_files,
                                                   screenshot_trigger)
@@ -41,7 +40,6 @@ class ScanErrorIdentityTests(unittest.TestCase):
         self.assertIs(capture_backends.ScanError, ScanError)
         self.assertIs(image_source.ScanError, ScanError)
         self.assertIs(scan_game.ScanError, ScanError)
-        self.assertIs(selection_layout.ScanError, ScanError)
 
     def test_function_scope_importers_resolve_the_same_scanerror_class(self):
         # These modules import ScanError inside functions rather than at module
