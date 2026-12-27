@@ -62,7 +62,11 @@ def hud_layers(root, generation, ready, disabled, size):
 
     color = load(ready)
     # Offline catalogs from earlier versions have only transparent artwork.
-    gray = load(disabled) if disabled else color.convert('LA').convert('RGBA')
+    if disabled:
+        gray = load(disabled)
+    else:
+        gray = color.convert('L').point(lambda v: 26 + v * .5).convert('RGBA')
+        gray.putalpha(color.getchannel('A'))
     return color, gray
 
 

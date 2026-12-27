@@ -43,11 +43,7 @@ class CompanionHost:
             names, codes, artwork = {}, {}, {}
             for key, item in items.items():
                 icon = item['icon']
-                if (icon.get('hud') == f'hud/{key}.png'
-                        and icon.get('disabled') == f'disabled/{key}.png'):
-                    artwork[key] = icon['hud'], icon['disabled']
-                else:
-                    artwork[key] = icon['file'], ''
+                artwork[key] = icon.get('hud', icon['file']), icon.get('disabled', '')
                 name = item.get('name') or key
                 names[f'actions.{key}.name'] = name
                 words = name.split(maxsplit=2)

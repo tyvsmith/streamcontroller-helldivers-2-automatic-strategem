@@ -22,6 +22,9 @@ def entries(document):
             continue
         if (not re.fullmatch(r'[A-Za-z0-9_]+', key) or key in result
                 or icon['file'] != f'icons/{key}.png'
+                or (('hud' in icon or 'disabled' in icon)
+                    and (icon.get('hud') != f'hud/{key}.png'
+                         or icon.get('disabled') != f'disabled/{key}.png'))
                 or not isinstance(directions, list) or len(directions) > 16
                 or any(d not in ('UP', 'DOWN', 'LEFT', 'RIGHT') for d in directions)):
             raise ValueError(f'Invalid stratagem: {key}')

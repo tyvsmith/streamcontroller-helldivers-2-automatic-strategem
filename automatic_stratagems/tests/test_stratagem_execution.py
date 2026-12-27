@@ -1,6 +1,6 @@
 """The coordinator guards an assignment before delegating its current sequence."""
 import unittest
-from dataclasses import replace
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -36,15 +36,26 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
         live.visible = lambda: True
         live.process = Mock()
         live.arrivals, live.levels = {}, {}
-        root = Path(self.enterContext(TemporaryDirectory()))
+        from importlib import import_module
+        from .package_loader import plugin_module
+
+        adapter = import_module(plugin_module('plugin_adapters.companion'))
+        state = Path(self.enterContext(TemporaryDirectory()))
+        host = adapter.CompanionHost(Mock(state_root=state / 'scan-state'), Mock())
+        host.plugin.get_settings.return_value = {'show_labels': False}
+        root = host.root
+        (root / 'hud').mkdir(parents=True)
+        (root / 'disabled').mkdir()
+        icon = {'file': 'icons/A.png', 'hud': 'hud/A.png', 'disabled': 'disabled/A.png'}
+        item = {'id': 'A', 'directions': ['UP'], 'icon': icon}
+        (root / 'catalog.json').write_text(json.dumps({'schema_version': 1, 'stratagems': [item]}))
         source = Image.new('RGBA', (16, 16), '#803030')
         source.paste('red', (4, 0, 12, 16))
-        source.save(root / 'ready.png')
-        dim = source.convert('L').convert('RGBA')
-        dim.save(root / 'dim.png')
-        self.plugin.upstream_path = root
-        view = replace(self.host.refresh_resources(), artwork={'A': ('ready.png', 'dim.png')})
-        self.coordinator.replace_resources(view, None)
+        source.save(root / icon['hud'])
+        dim = Image.new('RGBA', (16, 16), '#202020')
+        dim.paste('#707070', (4, 0, 12, 16))
+        dim.save(root / icon['disabled'])
+        self.coordinator.replace_resources(host.refresh_resources(), None)
         button = self.rendering_action(self.mod.AutomaticStratagem)
         button.deck_controller = Mock()
         button.deck_controller.get_key_image_size.return_value = (16, 16)
