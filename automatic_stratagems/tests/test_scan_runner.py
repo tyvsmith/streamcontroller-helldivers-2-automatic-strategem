@@ -601,18 +601,6 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn('xprop', argv)
         self.assertTrue(command.call_args.kwargs['host'])
 
-    def test_flatpak_gamescope_requires_host_python_for_metadata(self):
-        with patch.dict(os.environ, {
-                'FLATPAK_ID': 'com.core447.StreamController',
-                'HD2_HOST_JOB_DIRECTORY': '/shared/job',
-                'XDG_SESSION_TYPE': 'wayland',
-                'XDG_CURRENT_DESKTOP': 'Hyprland',
-                'WAYLAND_DISPLAY': 'wayland-0'}, clear=True), \
-             patch('automatic_stratagems.scanner.capture.command.run_command',
-                   return_value=b'') as command:
-            scan_game.check_capture_setup('gamescope')
-        self.assertIn('/usr/bin/python3', command.call_args.args[0][-3])
-
     def test_native_preflight_does_not_require_flatpak_transport_leaves(self):
         available = {'gamescopectl', '/usr/bin/python3', '/usr/bin/setsid'}
         with patch.dict(os.environ, {

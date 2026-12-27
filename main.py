@@ -21,7 +21,7 @@ class CompanionPlugin(PluginBase):
     def __init__(self):
         super().__init__()
         self.has_plugin_settings = True
-        config = FeatureConfig.for_plugin(self.get_plugin_id(), self.PATH, gl.DATA_PATH, 'companion')
+        config = FeatureConfig.for_plugin(self.get_plugin_id(), self.PATH, gl.DATA_PATH)
         self.host = CompanionHost(config, self)
         self.saved_actions = WeakSet()
         self._automatic_integration = create_integration(self, self.host)

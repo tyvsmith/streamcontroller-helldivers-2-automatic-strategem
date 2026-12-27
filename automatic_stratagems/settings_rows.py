@@ -1,62 +1,16 @@
-"""Adwaita settings-row construction for the optional feature's plugin panel.
-
-Each `build_*` function builds one row (or row group) for
-`AutomaticIntegration.settings_rows` and stores any handle the integration
-needs later (`enable_row`, `settings_section`, `setup_row`,
-`setup_button`) directly on the integration object
-passed in. Persistence goes back through the integration's own
-`_save_setting`/`_save_screenshot_setting` methods so callers that replace
-those methods (tests included) keep intercepting saves.
-"""
-
+"""Build the companion settings panel."""
 import os
 
 from gi.repository import Adw, Gio, Gtk
 
-from .host import FEATURE_SETTING
-
-
-SECTION_TITLE = "Automatic stratagem settings"
-
 
 def build_settings_rows(integration):
-    """Build the rows for `AutomaticIntegration.settings_rows`.
-
-    Only the feature switch stays outside the collapsed section, whose
-    subtitle carries the scanner setup status so failures show while closed.
-    """
-    if integration.host.config.mode == 'companion':
-        disclosure = Adw.ActionRow(title="Automatic stratagems",
-            subtitle="Captures images of the game screen through Gamescope or your screenshot "
-                     "hotkey to recognize equipped stratagems.")
-        return [disclosure, build_setup_row(integration), build_workers_row(integration),
-                *build_screenshot_rows(integration)]
-    enable = build_enable_row(integration)
-    section = Adw.ExpanderRow(title=SECTION_TITLE)
-    integration.settings_section = section
-    integration.setup_needs_action = False
-    for row in (build_setup_row(integration), build_workers_row(integration),
-                *build_screenshot_rows(integration)):
-        section.add_row(row)
-    integration.settings_controls = [section]
-    section.set_sensitive(integration.coordinator.enabled)
-    return [enable, section]
-
-
-def build_enable_row(integration):
-    error = integration.coordinator.compatibility_error
-    row = Adw.SwitchRow(
-        title="Enable automatic stratagems",
-        subtitle=(error or
-                  "Captures images of the game screen, through Gamescope or your "
-                  "screenshot hotkey, to recognize equipped stratagems and show "
-                  "automatic scan actions. Off by default."),
-    )
-    row.set_active(integration.coordinator.enabled)
-    row.set_sensitive(error is None)
-    row.connect("notify::active", integration._automatic_changed)
-    integration.enable_row = row
-    return row
+    disclosure = Adw.ActionRow(
+        title="Automatic stratagems",
+        subtitle="Captures images of the game screen through Gamescope or your screenshot "
+                 "hotkey to recognize equipped stratagems.")
+    return [disclosure, build_setup_row(integration), build_workers_row(integration),
+            *build_screenshot_rows(integration)]
 
 
 PREPARING_TEXT = "Reading the game catalog…"
@@ -99,8 +53,7 @@ def refresh_setup_row(integration):
     if row is None:
         return
     if integration.preparing:
-        text = summary = PREPARING_TEXT
-        needs_action = False
+        text = PREPARING_TEXT
     else:
         record = integration.host.status
         if integration.setup_failure:
@@ -110,46 +63,9 @@ def refresh_setup_row(integration):
             else:
                 integration.setup_failure = None
         text = _status_text(record)
-        summary = _summary_text(record, text)
-        needs_action = (integration.coordinator.enabled and
-                        (record is None
-                         or record.get("state") not in VERIFIED_STATES))
     row.set_subtitle(text)
     integration.setup_button.set_visible(True)
     integration.setup_button.set_sensitive(not integration.preparing)
-    section = integration.settings_section
-    if section is None:
-        return
-    section.set_subtitle(summary)
-    # Open only on the change to needing action; after that the user decides.
-    if needs_action and not integration.setup_needs_action:
-        section.set_expanded(True)
-    integration.setup_needs_action = needs_action
-
-
-def _summary_text(record, text):
-    """Shorten the status for the collapsed section; a failure's detail stays in the row."""
-    if record is not None and record.get("state") == "error":
-        return "Scanner preparation failed. See Scanner setup."
-    return text
-
-
-def automatic_changed(integration, row, _property):
-    integration._save_setting(FEATURE_SETTING, row.get_active())
-    integration.coordinator.settings_changed()
-    for setting_row in integration.settings_controls:
-        setting_row.set_sensitive(integration.coordinator.enabled)
-    if not row.get_active() and integration.settings_section is not None:
-        integration.settings_section.set_expanded(False)
-    integration.refresh_setup_row()
-    if integration.chooser is not None:
-        try:
-            integration.update_visibility(
-                integration.chooser, integration.coordinator.enabled)
-        except Exception as error:
-            integration.disable_compatibility(error)
-    if row.get_active():
-        integration.prepare_runtime()
 
 
 def build_workers_row(integration):

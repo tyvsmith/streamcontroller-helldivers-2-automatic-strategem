@@ -3,11 +3,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import os
 from pathlib import Path
-from typing import Literal, Protocol
-
-Mode = Literal['embedded', 'companion']
-FEATURE_SETTING = 'automatic_stratagems_enabled'
-
+from typing import Protocol
 
 @dataclass(frozen=True)
 class FeatureConfig:
@@ -15,15 +11,14 @@ class FeatureConfig:
     plugin_root: Path
     state_root: Path
     cache_root: Path
-    mode: Mode
 
     @classmethod
-    def for_plugin(cls, owner_id, plugin_root, data_root, mode):
+    def for_plugin(cls, owner_id, plugin_root, data_root):
         cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
         if not cache.is_absolute():
             cache = Path.home() / '.cache'
         return cls(owner_id, Path(plugin_root), Path(data_root) / owner_id / 'scan-state',
-                   cache / owner_id, mode)
+                   cache / owner_id)
 
 
 class Locale(Protocol):
@@ -37,6 +32,7 @@ class ResourceView:
     stratagems: Mapping[str, Sequence[str]]
     locale: Locale
     show_labels: bool
+    colors: Mapping[str, str]
     artwork: Mapping[str, tuple[str, str]] | None = None
 
 
@@ -49,7 +45,3 @@ class FeatureHost(Protocol):
 
     def refresh_resources(self) -> ResourceView: ...
     def dispatch(self, key: str, sequence: Sequence[str], *, menu_open: bool = False) -> bool: ...
-
-
-def feature_enabled(config: FeatureConfig, settings: Mapping) -> bool:
-    return config.mode == 'companion' or settings.get(FEATURE_SETTING) is True

@@ -64,9 +64,6 @@ class UnavailableScanCoordinator:
     def enabled(self):
         return False
 
-    def settings_changed(self):
-        pass
-
     def screenshot_settings_changed(self):
         pass
 
@@ -150,10 +147,6 @@ class AutomaticIntegration(ResourceIntegration):
         self.closed = False
         self.chooser = None
         self.chooser_handler = None
-        self.settings_controls = []
-        self.enable_row = None
-        self.settings_section = None
-        self.setup_needs_action = False
         self.setup_row = None
         self.setup_button = None
         self.preparing = False
@@ -252,9 +245,6 @@ class AutomaticIntegration(ResourceIntegration):
         self.coordinator.disable_compatibility(
             "Automatic scanning is unsupported by this StreamController version: "
             f"{error}")
-        if self.enable_row is not None:
-            self.enable_row.set_subtitle(self.coordinator.compatibility_error)
-            self.enable_row.set_sensitive(False)
 
     def settings_rows(self):
         return settings_rows.build_settings_rows(self)
@@ -264,9 +254,6 @@ class AutomaticIntegration(ResourceIntegration):
 
     def _save_screenshot_setting(self, key, value):
         settings_rows.save_screenshot_setting(self, key, value)
-
-    def _automatic_row(self):
-        return settings_rows.build_enable_row(self)
 
     def setup_status_text(self):
         """Describe the last recorded scanner preparation for the settings row."""
@@ -321,9 +308,6 @@ class AutomaticIntegration(ResourceIntegration):
     def refresh_setup_row(self):
         settings_rows.refresh_setup_row(self)
 
-    def _automatic_changed(self, row, _property):
-        settings_rows.automatic_changed(self, row, _property)
-
     def _workers_row(self):
         return settings_rows.build_workers_row(self)
 
@@ -375,22 +359,8 @@ class UnavailableAutomaticIntegration(ResourceIntegration):
                   for spec in ACTION_SPECS.values()))
 
     def settings_rows(self):
-        if self.host.config.mode == 'companion':
-            return [Adw.ActionRow(title="Automatic stratagem settings",
-                                  subtitle=self.coordinator.compatibility_error)]
-        rows = [
-            Adw.SwitchRow(
-                title="Enable automatic stratagems",
-                subtitle=self.coordinator.compatibility_error,
-            ),
-            Adw.ActionRow(
-                title="Automatic stratagem settings",
-                subtitle=self.coordinator.compatibility_error,
-            ),
-        ]
-        for row in rows:
-            row.set_sensitive(False)
-        return rows
+        return [Adw.ActionRow(title="Automatic stratagem settings",
+                              subtitle=self.coordinator.compatibility_error)]
 
     def schedule_visibility(self):
         return False

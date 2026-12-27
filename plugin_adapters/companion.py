@@ -11,6 +11,8 @@ from evdev.uinput import UInputError
 from ..automatic_stratagems.go_cli import entries
 from ..automatic_stratagems.host import FeatureUnavailable, ResourceView
 
+FILTER_COLORS = {'offensive': 'red', 'defensive': 'green', 'supply': 'blue'}
+
 MODIFIERS = ('KEY_LEFTCTRL', 'KEY_RIGHTCTRL', 'KEY_LEFTALT', 'KEY_RIGHTALT',
              'KEY_LEFTSHIFT', 'KEY_RIGHTSHIFT')
 WASD = dict(UP='W', LEFT='A', DOWN='S', RIGHT='D')
@@ -52,9 +54,12 @@ class CompanionHost:
                 for position, word in zip(('top', 'center', 'bottom'), words):
                     names[f'actions.{key}.labels.{position}'] = word[:12]
                 codes[key] = tuple(item['directions'])
+            # Go uses the yellow mission frame for other categories.
+            colors = {key: FILTER_COLORS.get(item.get('category'), 'yellow')
+                      for key, item in items.items()}
             self.view = ResourceView(generation, self.root, MappingProxyType(codes),
                                      MappingProxyType(names), labels,
-                                     MappingProxyType(artwork))
+                                     MappingProxyType(colors), MappingProxyType(artwork))
             return self.view
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             raise FeatureUnavailable(f'Check Scanner setup: {error}') from error

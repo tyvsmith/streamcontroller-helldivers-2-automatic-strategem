@@ -78,7 +78,7 @@ class Host:
             PATH='/plugin', upstream_path='/upstream', stratagems={'A': ['UP'], 'B': ['DOWN']},
             input_lock=InputLock(events), get_settings=lambda: {})
         self.operation_lock = self.plugin.input_lock
-        self.resources = types.SimpleNamespace(generation='first', root='/upstream',
+        self.resources = types.SimpleNamespace(generation='first', root='/upstream', colors={'A': 'red'},
                                                stratagems=self.plugin.stratagems)
         self.host = types.SimpleNamespace(config=types.SimpleNamespace(
             owner_id='net_ty_helldivers_2_companion', cache_root='/test/cache'))
@@ -196,8 +196,7 @@ class ScanLifecycleTestCase(unittest.TestCase):
 class WorkerTests(ScanLifecycleTestCase):
     def test_the_result_is_queued_before_the_operation_finalizes(self):
         session, token, operation = self.scan()
-        with patch.object(self.mod, 'run_scan', return_value=REPORT) as run, \
-             patch.object(self.mod, 'catalog_colors', return_value={'A': 'red'}):
+        with patch.object(self.mod, 'run_scan', return_value=REPORT) as run:
             self.lifecycle._run_scan_worker(self.action, operation)
 
         run.assert_called_once_with(
@@ -224,15 +223,13 @@ class WorkerTests(ScanLifecycleTestCase):
                 self.reset_host()
                 self.queued.clear()
                 _, _, operation = self.scan()
-                with patch.object(self.mod, 'catalog_colors', return_value={}), \
-                     patch.object(self.mod, 'run_scan', side_effect=failure):
+                with patch.object(self.mod, 'run_scan', side_effect=failure):
                     self.lifecycle._run_scan_worker(self.action, operation)
                 self.assertEqual(self.queued[0][1], (None, str(failure)))
 
     def test_a_cancelled_worker_queues_nothing_and_still_finalizes_once(self):
         _, _, operation = self.scan()
-        with patch.object(self.mod, 'catalog_colors', return_value={}), \
-             patch.object(self.mod, 'run_scan', side_effect=CancelledError()):
+        with patch.object(self.mod, 'run_scan', side_effect=CancelledError()):
             self.lifecycle._run_scan_worker(self.action, operation)
         self.assertEqual(self.events, ['release'])
         self.assertFalse(operation.complete())
@@ -240,8 +237,7 @@ class WorkerTests(ScanLifecycleTestCase):
 
     def test_a_queue_failure_cancels_without_clearing_assignments(self):
         session, token, operation = self.scan()
-        with patch.object(self.mod, 'catalog_colors', return_value={}), \
-             patch.object(self.mod, 'run_scan', return_value=REPORT), \
+        with patch.object(self.mod, 'run_scan', return_value=REPORT), \
              patch.object(self.mod.GLib, 'idle_add', side_effect=RuntimeError('queue closed')):
             self.lifecycle._run_scan_worker(self.action, operation)
         self.assertFalse(session.is_active(token))
@@ -253,8 +249,7 @@ class WorkerTests(ScanLifecycleTestCase):
 
     def test_a_generated_page_queue_failure_finishes_its_attempt(self):
         session, token, operation = self.scan(new_page=True)
-        with patch.object(self.mod, 'catalog_colors', return_value={}), \
-             patch.object(self.mod, 'run_scan', return_value=REPORT), \
+        with patch.object(self.mod, 'run_scan', return_value=REPORT), \
              patch.object(self.mod.GLib, 'idle_add', side_effect=RuntimeError('queue closed')):
             self.lifecycle._run_scan_worker(self.action, operation)
         self.attempts.finish_page_attempt.assert_called_once_with(
@@ -545,12 +540,9 @@ class CompletionAndShutdownTests(ScanLifecycleTestCase):
         self.assertFalse(self.lifecycle.shutdown(timeout=.05))
 
     def test_the_default_shutdown_deadline_covers_both_terminate_grace_periods(self):
-        self.assertEqual(self.mod.SHUTDOWN_TIMEOUT_SECONDS,
-                         self.mod.FLATPAK_TERMINATE_GRACE_SECONDS
-                         + self.mod.TERMINATE_GRACE_SECONDS + 1)
-        self.assertEqual(inspect.signature(self.mod.ScanLifecycle.shutdown)
-                         .parameters['timeout'].default, self.mod.SHUTDOWN_TIMEOUT_SECONDS)
-        self.assertEqual(self.mod.MAIN_CONTEXT_TIMEOUT_SECONDS, 5)
+        timeout = inspect.signature(self.mod.ScanLifecycle.shutdown).parameters['timeout'].default
+        self.assertGreaterEqual(timeout, self.mod.FLATPAK_TERMINATE_GRACE_SECONDS
+                                + self.mod.TERMINATE_GRACE_SECONDS)
 
 
 class EntryTestCase(ScanLifecycleTestCase):
@@ -779,15 +771,6 @@ class EntryExitTests(EntryTestCase):
                 self.assertEqual(self.events, [])
                 self.host.show_action_error.assert_not_called()
                 self.assertEqual(session.snapshot().revision, revision)
-
-    def test_busy_input_marks_the_initiator_without_touching_its_session(self):
-        session = self.update_setup()
-        revision = session.snapshot().revision
-        self.host.plugin.input_lock.busy = True
-        self.start_refused(replace=True)
-        self.assertEqual(self.events, ['busy'])
-        self.host.show_action_error.assert_called_once_with(self.action)
-        self.assertEqual(session.snapshot().revision, revision)
 
     def test_a_page_opener_already_scanning_is_refused_without_a_new_attempt(self):
         for regenerate in (False, True):

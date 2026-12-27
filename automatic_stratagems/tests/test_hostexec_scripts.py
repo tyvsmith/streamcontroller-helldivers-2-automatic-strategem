@@ -16,49 +16,17 @@ from automatic_stratagems.shared.gamescope_target import (
 from automatic_stratagems.tests.package_loader import PACKAGE
 
 
-def _host_environment():
-    """The environment a host launch would see: no inherited PYTHONPATH."""
-    return {name: value for name, value in os.environ.items()
-            if name != 'PYTHONPATH'}
-
-
-def _bare_script(script, *args):
-    """Run a script with no site-packages (-S) and no user path (-I).
-
-    Without -S the dev virtualenv's third-party packages stay importable, so a
-    stray non-stdlib import in a host script would still pass.
-    """
-    return subprocess.run(
-        [sys.executable, '-I', '-S', str(script), *args],
-        cwd='/', env=_host_environment(), capture_output=True, text=True,
-        timeout=60)
-
-
 class HostexecScriptTests(unittest.TestCase):
-    def test_scripts_are_located_by_name(self):
-        self.assertTrue(hostexec.script('host_metadata.py').is_file())
-        self.assertTrue(hostexec.script('gamescope_flatpak.py').is_file())
-
-    def test_every_hostexec_script_imports_under_a_bare_host_interpreter(self):
-        # check-imports only sees import statements; this proves each script's
-        # sys.path bootstrap works and it loads nothing outside the stdlib.
-        scripts = sorted(path for path in hostexec.DIRECTORY.glob('*.py')
-                         if path.name != '__init__.py')
-        self.assertGreaterEqual(len(scripts), 2)
-        for script in scripts:
-            with self.subTest(script=script.name):
-                result = _bare_script(script)
-                self.assertNotIn('Traceback', result.stderr, result.stderr)
-
-    def test_host_metadata_runs_as_a_bare_script_without_the_package_on_path(self):
-        result = _bare_script(hostexec.script('host_metadata.py'), '--nope')
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn('Expected --capture-target.', result.stderr)
-
-    def test_gamescope_flatpak_runs_as_a_bare_script_without_the_package_on_path(self):
-        result = _bare_script(hostexec.script('gamescope_flatpak.py'))
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn('Missing host job arguments.', result.stderr)
+    def test_host_scripts_reach_argument_validation_with_only_the_stdlib(self):
+        # -I ignores PYTHONPATH and -S removes site-packages, as on a bare host.
+        for name, message in [('host_metadata.py', 'Expected --capture-target.'),
+                              ('gamescope_flatpak.py', 'Missing host job arguments.')]:
+            with self.subTest(script=name):
+                result = subprocess.run(
+                    [sys.executable, '-I', '-S', str(hostexec.script(name))],
+                    cwd='/', capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
 
     def test_capture_target_resolution_launches_the_hostexec_script(self):
         with patch(

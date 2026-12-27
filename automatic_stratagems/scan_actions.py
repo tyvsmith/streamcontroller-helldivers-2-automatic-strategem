@@ -8,7 +8,7 @@ from loguru import logger as log
 from src.backend.PluginManager.InputBases import KeyAction
 
 from .capture_source import CAPTURE_BACKENDS, normalize_capture_backend
-from .host import FeatureUnavailable, feature_enabled
+from .host import FeatureUnavailable
 from . import generated_page_flow
 from .generated_page_flow import (
     capture_backend, image_page_settings as _image_page_settings,
@@ -87,9 +87,7 @@ class ScanCoordinator:
 
     @property
     def enabled(self):
-        return (not self.closed
-                and self.compatibility_error is None
-                and feature_enabled(self.host.config, self.plugin.get_settings()))
+        return not self.closed and self.compatibility_error is None
 
     def _attached_actions(self):
         actions = list(self.actions)
@@ -128,14 +126,6 @@ class ScanCoordinator:
             return False
         return ScanOperation.action_presentation_is_active(
             action, context, clear_stale=True)
-
-    def settings_changed(self):
-        if not self.enabled:
-            self.cancel_all()
-        for action in self._attached_actions():
-            action._pressed = None
-            if action.get_is_present():
-                action.show()
 
     def screenshot_settings_changed(self):
         """Cancel scans and retire caches bound to the old global source."""

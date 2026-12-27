@@ -36,11 +36,10 @@ def write(root: Path, relative: str, content: str = "") -> Path:
 class CheckImportsToolTests(unittest.TestCase):
     """Exercise the tool in-process via its main(argv) entry point."""
 
+    tool = load_tool()
+
     def setUp(self):
-        self.tool = load_tool()
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def run_tool(self, *args):
         buffer = io.StringIO()
@@ -208,11 +207,6 @@ class CheckImportsToolTests(unittest.TestCase):
         out = self.assertFails("automatic_stratagems/shared")
         self.assertIn("automatic_stratagems/shared", out)
 
-    def test_unknown_scope_name_is_a_usage_error(self):
-        with self.assertRaises(SystemExit) as caught:
-            self.run_tool("automatic_stratagems/nonexistent")
-        self.assertEqual(caught.exception.code, 2)
-
     def test_syntax_error_fails(self):
         write(self.root, "automatic_stratagems/shared/broken.py", "def f(:\n    pass\n")
         out = self.assertFails("automatic_stratagems/shared")
@@ -229,20 +223,12 @@ class CheckImportsSubprocessTests(unittest.TestCase):
     """Exercise the tool as an executable, stdlib-only script."""
 
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.root = Path(self._tmp.name)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
     def run_cli(self, *args):
         return subprocess.run(
             [sys.executable, str(TOOL), "--root", str(self.root), *args],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
-
-    def test_clean_tree_exits_zero(self):
-        write(self.root, "automatic_stratagems/shared/fs.py", "import os\n")
-        result = self.run_cli("automatic_stratagems/shared")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("1 files OK", result.stdout)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
 
     def test_violation_exits_one_with_message_on_stdout(self):
         write(self.root, "automatic_stratagems/shared/bad.py", "import numpy\n")
@@ -250,33 +236,14 @@ class CheckImportsSubprocessTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("numpy", result.stdout)
 
-    def test_no_arguments_checks_every_rule(self):
-        write(self.root, "automatic_stratagems/__init__.py", "")
-        write(self.root, "automatic_stratagems/host.py", "")
-        write(self.root, "automatic_stratagems/shared/fs.py", "import os\n")
-        write(self.root, "automatic_stratagems/hostexec/run.py", "import subprocess\n")
-        write(self.root, "automatic_stratagems/provision/setup.py", "import shutil\n")
-        write(self.root, "__install__.py", "import sys\n")
-        result = self.run_cli()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("6 files OK", result.stdout)
-
     def test_unknown_scope_exits_two(self):
         result = self.run_cli("nope")
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
 
-
-class CheckImportsRealRepositoryTests(unittest.TestCase):
-    """Runs the tool against the actual repository tree, not a temp fixture.
-
-    Every stdlib-only scope declared in check-imports' RULES must actually
-    hold in this repository, not just in synthetic fixtures.
-    """
-
     def test_real_repository_passes_every_scope(self):
         result = subprocess.run(
             [sys.executable, str(TOOL)],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

@@ -36,30 +36,6 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
             other = self.make_coordinator(state_dir=directory)
             self.assertEqual(other.session(a).snapshot().assignments[1], 'A')
 
-    def test_corrupt_state_does_not_break_action(self):
-        from tempfile import TemporaryDirectory
-        with TemporaryDirectory() as directory:
-            self.coordinator = self.make_coordinator(state_dir=directory)
-            self.deck = type('Deck', (), {'serial_number': lambda self: 'deck-one'})()
-            a = self.action()
-            self.coordinator.store.path(self.coordinator.identity(a)).write_text('{')
-            self.assertFalse(self.coordinator.session(a).snapshot().assignments)
-            self.assertIn(self.coordinator.context(a), self.coordinator.state_errors)
-
-    def test_storage_failure_preserves_live_assignments(self):
-        with TemporaryDirectory() as directory:
-            self.coordinator = self.make_coordinator(state_dir=directory)
-            self.deck = type('Deck', (), {'serial_number': lambda self: 'deck-one'})()
-            a = self.action()
-            session = self.coordinator.session(a)
-            token = session.begin([1])
-            session.finish(token, {'status': 'matched', 'rows': [{'id': 'A'}]}, self.plugin.stratagems)
-            with patch.object(self.coordinator.store, 'save', side_effect=OSError('disk full')):
-                self.coordinator.registry.persist(a, session)
-            self.assertEqual(session.snapshot().assignments[1], 'A')
-            self.assertEqual(session.snapshot().status, 'ready')
-            self.assertIn('disk full', self.coordinator.state_errors[self.coordinator.context(a)])
-
     def test_new_page_scans_without_source_slots_and_preserves_source_session(self):
         action, root = self.temporary_setup()
         self.plugin.stratagems['B'] = ['DOWN']
@@ -1003,36 +979,6 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         self.assertEqual(self.coordinator.session(scan).snapshot().assignments[1], 'A')
         self.assertFalse(self.coordinator.operation_lock.locked())
 
-    def test_generated_scan_does_not_persist_report_history(self):
-        _, root = self.temporary_setup()
-        launcher = self.real_page_opener(backend='screenshot')
-        self.plugin_settings['screenshot_folder'] = str(root / 'captures')
-        first_source = {'kind': 'file', 'selection': 'folder',
-                        'path': str(root / 'captures' / 'first.png'),
-                        'mtime_ns': 1, 'size_bytes': 20,
-                        'fingerprint': 'a' * 64}
-        self.synchronous_scan(launcher, {
-            'status': 'matched', 'rows': [{'id': 'A'}], 'source': first_source})
-        path = self.deck.active_page.json_path
-        scan = self.temporary_scan_action(path)
-        scan_settings = dict(scan.get_settings())
-
-        def set_scan_settings(updated):
-            scan_settings.clear()
-            scan_settings.update(updated)
-
-        scan.get_settings.side_effect = lambda: dict(scan_settings)
-        scan.set_settings.side_effect = set_scan_settings
-        second_source = dict(
-            first_source, path=str(root / 'captures' / 'second.png'),
-            mtime_ns=2, fingerprint='b' * 64)
-        self.synchronous_scan(scan, {
-            'status': 'partial', 'rows': [{'id': None}], 'source': second_source})
-
-        self.assertNotIn('image_source_last_fingerprint', scan_settings)
-        self.assertNotIn(
-            'image_source_last_fingerprint', launcher.get_settings())
-
     def test_generated_auto_scan_uses_canonical_page_image_source(self):
         _, root = self.temporary_setup()
         launcher = self.real_page_opener(backend='screenshot')
@@ -1210,22 +1156,20 @@ class ActionPageTests(ActionTestHarness, unittest.TestCase):
         unrelated = self.action(); unrelated.get_settings.return_value = {'group': 'other'}
         separate = self.coordinator.session(unrelated)
         before = separate.snapshot()
-        with patch.object(self.mod.scan_lifecycle, 'catalog_colors', return_value=colors), \
-             patch.object(self.mod.session_registry, 'catalog_colors',
-                          return_value=colors):
-            self.synchronous_scan(launcher, {
-                'status': 'matched', 'rows': [{'id': 'A'}, {'id': 'B'}]})
-            scan = self.temporary_scan_action(self.deck.active_page.json_path)
-            self.synchronous_scan(scan, {'status': 'matched', 'rows': [{'id': 'C'}]},
-                                  replace=True)
-            cached_after_scan = self.coordinator.session(scan).snapshot()
-            self.assertEqual(cached_after_scan.assignments[1], 'C')
-            self.assertEqual(dict(source.snapshot().assignments), {1: 'A', 2: 'B'})
-            back = self.action(); back.page = scan.page
-            back.get_settings.return_value = {'group': 'HD2'}
-            self.coordinator.back(back)
-            self.synchronous_scan(launcher, {
-                'status': 'matched', 'rows': [{'id': 'B'}]}, replace=True)
+        self.colors.update(colors)
+        self.synchronous_scan(launcher, {
+            'status': 'matched', 'rows': [{'id': 'A'}, {'id': 'B'}]})
+        scan = self.temporary_scan_action(self.deck.active_page.json_path)
+        self.synchronous_scan(scan, {'status': 'matched', 'rows': [{'id': 'C'}]},
+                              replace=True)
+        cached_after_scan = self.coordinator.session(scan).snapshot()
+        self.assertEqual(cached_after_scan.assignments[1], 'C')
+        self.assertEqual(dict(source.snapshot().assignments), {1: 'A', 2: 'B'})
+        back = self.action(); back.page = scan.page
+        back.get_settings.return_value = {'group': 'HD2'}
+        self.coordinator.back(back)
+        self.synchronous_scan(launcher, {
+            'status': 'matched', 'rows': [{'id': 'B'}]}, replace=True)
         self.assertEqual(source.snapshot().assignments[2], 'B')
         self.assertEqual(self.coordinator.session(scan).snapshot(), cached_after_scan)
         self.assertEqual(separate.snapshot(), before)

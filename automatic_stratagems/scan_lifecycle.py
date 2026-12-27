@@ -9,7 +9,6 @@ from loguru import logger as log
 
 from .capture_source import normalize_capture_backend, operation_source, source_identity
 from . import page_attempts
-from .scan_artwork import catalog_colors
 from .scan_operation import ScanOperation, ScanPlan
 from .scan_runner import (FLATPAK_TERMINATE_GRACE_SECONDS,
                           TERMINATE_GRACE_SECONDS,
@@ -440,8 +439,7 @@ class ScanLifecycle:
                             return
                     if operation.cancel.is_set() or not operation.continue_scan:
                         return
-                colors = catalog_colors(
-                    plan.resources.root, plan.resources.stratagems, plan.resources.generation)
+                colors = plan.resources.colors
                 scan_kwargs = dict(
                     backend=plan.backend, workers=plan.workers,
                     cancel_event=operation.cancel,

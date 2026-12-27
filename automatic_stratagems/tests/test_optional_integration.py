@@ -1,9 +1,6 @@
-from dataclasses import replace
 import gc
 import importlib
-from pathlib import Path
 import sys
-from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -80,7 +77,7 @@ class OptionalIntegrationTests(unittest.TestCase):
                 self.close = Mock()
                 self.config = config
             def refresh_resources(self):
-                return contract.ResourceView(1, ROOT, {'Railgun': ('UP',)}, {}, True)
+                return contract.ResourceView(1, ROOT, {'Railgun': ('UP',)}, {}, True, {})
         host_module.CompanionHost = Host
         host_module.MODIFIERS = ("KEY_LEFTCTRL",)
         input_module.KeyAction = type('KeyAction', (), {
@@ -223,25 +220,6 @@ class OptionalIntegrationTests(unittest.TestCase):
         del plugin
         gc.collect()
         self.assertIsNone(plugin_ref())
-
-    def test_toggle_chooser_mismatch_disables_automatic_integration(self):
-        _, plugin = self.import_without_automatic_actions()
-        integration = plugin._automatic_integration
-        integration.coordinator = Mock(enabled=True, compatibility_error=None)
-        plugin.scan_coordinator = integration.coordinator
-        integration.settings_controls = [Mock()]
-        integration.chooser = object()
-        integration._save_setting = Mock()
-        integration.enable_row = Mock()
-        integration.prepare_runtime = Mock()
-        row = Mock()
-        integration.update_visibility = Mock(
-            side_effect=RuntimeError('chooser changed'))
-
-        integration._automatic_changed(row, None)
-
-        plugin.scan_coordinator.disable_compatibility.assert_called_once()
-        integration.enable_row.set_sensitive.assert_called_once_with(False)
 
     RowsPending = type('RowsPending', (Exception,), {})
 
@@ -438,42 +416,6 @@ class OptionalIntegrationTests(unittest.TestCase):
         folder.set_text.assert_not_called()
         self.assertNotIn('screenshot_folder', saved)
 
-    def test_automatic_row_shows_compatibility_error_and_disables_switch(self):
-        module, plugin = self.import_without_automatic_actions()
-        rows = self.feature_namespace(plugin._automatic_integration)['settings_rows']
-        integration = plugin._automatic_integration
-        integration.coordinator = Mock(
-            enabled=False, compatibility_error='chooser unsupported')
-        row = Mock()
-
-        with patch.object(rows.Adw, 'SwitchRow', return_value=row) as switch_row:
-            result = integration._automatic_row()
-
-        self.assertIs(result, row)
-        self.assertIs(integration.enable_row, row)
-        switch_row.assert_called_once_with(
-            title='Enable automatic stratagems', subtitle='chooser unsupported')
-        row.set_active.assert_called_once_with(False)
-        row.set_sensitive.assert_called_once_with(False)
-        row.connect.assert_called_once_with(
-            'notify::active', integration._automatic_changed)
-
-    def test_automatic_row_defaults_active_and_sensitive_without_error(self):
-        module, plugin = self.import_without_automatic_actions()
-        rows = self.feature_namespace(plugin._automatic_integration)['settings_rows']
-        integration = plugin._automatic_integration
-        integration.coordinator = Mock(enabled=True, compatibility_error=None)
-        row = Mock()
-
-        with patch.object(rows.Adw, 'SwitchRow', return_value=row) as switch_row:
-            integration._automatic_row()
-
-        self.assertIn(
-            'Captures images of the game screen',
-            switch_row.call_args.kwargs['subtitle'])
-        row.set_active.assert_called_once_with(True)
-        row.set_sensitive.assert_called_once_with(True)
-
     def test_workers_row_shows_current_worker_count_and_saves_changes(self):
         module, plugin = self.import_without_automatic_actions()
         rows = self.feature_namespace(plugin._automatic_integration)['settings_rows']
@@ -496,13 +438,6 @@ class OptionalIntegrationTests(unittest.TestCase):
         handler(Mock(get_value_as_int=Mock(return_value=8)))
         self.assertEqual(saved.get('scan_workers'), 8)
         row.add_suffix.assert_called_once_with(spin)
-
-    def test_companion_uses_local_catalog_and_delegates_to_coordinator(self):
-        _, plugin = self.import_without_automatic_actions()
-        self.assertEqual(plugin.scan_coordinator.resources.stratagems, {'Railgun': ('UP',)})
-        self.assertIs(plugin.scan_coordinator.host, plugin.host)
-        self.assertEqual(plugin.scan_coordinator.resources.root, ROOT)
-        self.assertNotIn('net_ty_helldivers_2_companion::Railgun', plugin.action_holders)
 
     def test_legacy_saved_hud_action_uses_live_page_class(self):
         _, plugin = self.import_without_automatic_actions()
@@ -528,18 +463,13 @@ class OptionalIntegrationTests(unittest.TestCase):
 
             @property
             def enabled(self):
-                return (self.compatibility_error is None
-                        and (self.host.config.mode == 'companion' or self.plugin.get_settings().get(
-                            'automatic_stratagems_enabled', False) is True))
+                return self.compatibility_error is None
 
             def enable_temporary_pages(self, page_manager):
                 pass
 
             def disable_compatibility(self, message):
                 self.compatibility_error = str(message)
-
-            def settings_changed(self):
-                pass
 
             def screenshot_settings_changed(self):
                 pass
@@ -550,60 +480,11 @@ class OptionalIntegrationTests(unittest.TestCase):
 
         return Coordinator
 
-    def test_page_opener_and_scanner_have_distinct_chooser_actions(self):
-        module, plugin = self.import_without_automatic_actions(
-            coordinator_factory=self.coordinator_type())
-        opener = plugin.action_holders['net_ty_helldivers_2_companion::AutoStratagems']
-        scanner = plugin.action_holders['net_ty_helldivers_2_companion::ScanStratagems']
-        self.assertEqual(opener.action_name, 'Automatic Stratagem Page')
-        self.assertEqual(scanner.action_name, 'Automatic Stratagem Scanner')
-        self.assertEqual(opener.action_base.__name__, 'AutomaticStratagemPage')
-        self.assertEqual(scanner.action_base.__name__,
-                         'AutomaticStratagemScanner')
-        classes = plugin._automatic_integration.action_classes
-        self.assertIs(opener.action_base, classes[3])
-        self.assertIs(scanner.action_base, classes[0])
-
     def test_companion_integration_defaults_on(self):
         _, plugin = self.import_without_automatic_actions(
             coordinator_factory=self.coordinator_type())
 
         self.assertTrue(plugin.scan_coordinator.enabled)
-
-    def test_missing_optional_import_preserves_saved_action_holders(self):
-        module, plugin = self.import_without_automatic_actions(
-            missing_optional='scan_actions')
-        automatic_ids = {
-            'net_ty_helldivers_2_companion::ScanStratagems',
-            'net_ty_helldivers_2_companion::AutoStratagems',
-            'net_ty_helldivers_2_companion::AutomaticStratagem',
-            'net_ty_helldivers_2_companion::TemporaryScanBack',
-        }
-        self.assertTrue(automatic_ids.issubset(plugin.action_holders))
-        self.assertNotIn('net_ty_helldivers_2_companion::Railgun', plugin.action_holders)
-        self.assertNotIn('net_ty_helldivers_2_companion::CustomStratagem', plugin.action_holders)
-        self.assertFalse(plugin.scan_coordinator.enabled)
-        self.assertTrue(all(plugin.action_holders[action_id].action_base
-                            is module.create_integration.__globals__['UnavailableAutomaticAction']
-                            for action_id in automatic_ids))
-
-    def test_feature_fallback_registers_all_stable_actions_directly(self):
-        module, plugin = self.import_without_automatic_actions(
-            missing_optional='scan_actions')
-        integration_type = module.create_integration.__globals__[
-            'UnavailableAutomaticIntegration']
-        for action_id in list(plugin.action_holders):
-            if action_id.startswith('net_ty_helldivers_2_companion::'):
-                plugin.action_holders.pop(action_id)
-
-        integration_type(plugin, plugin.host, 'scan unavailable').install()
-
-        self.assertEqual(set(plugin.action_holders), {
-            'net_ty_helldivers_2_companion::ScanStratagems',
-            'net_ty_helldivers_2_companion::AutomaticStratagem',
-            'net_ty_helldivers_2_companion::TemporaryScanBack',
-            'net_ty_helldivers_2_companion::AutoStratagems',
-        })
 
     def test_each_optional_child_import_failure_preserves_companion_setup(self):
         for dependency in ('scan_actions', 'scan_runner',
@@ -646,27 +527,6 @@ class OptionalIntegrationTests(unittest.TestCase):
                 self.target()
 
         return InlineThread
-
-    def test_unavailable_integration_keeps_disabled_settings_rows(self):
-        _, plugin = self.import_without_automatic_actions(
-            missing_optional='capture_source')
-
-        integration = plugin._automatic_integration
-        integration.host.config = replace(integration.host.config, mode='embedded')
-        adw = type(integration).settings_rows.__globals__['Adw']
-
-        def titled(**kwargs):
-            return Mock(title=kwargs.get('title'))
-
-        with patch.object(adw, 'SwitchRow', side_effect=titled), \
-             patch.object(adw, 'ActionRow', side_effect=titled):
-            rows = integration.settings_rows()
-
-        self.assertEqual(
-            [row.title for row in rows],
-            ['Enable automatic stratagems', 'Automatic stratagem settings'])
-        for row in rows:
-            row.set_sensitive.assert_called_with(False)
 
     def test_settings_area_includes_rows_from_feature_facade(self):
         module, plugin = self.import_without_automatic_actions()

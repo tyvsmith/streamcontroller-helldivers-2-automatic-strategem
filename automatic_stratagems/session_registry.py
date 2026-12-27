@@ -3,7 +3,6 @@ from pathlib import Path
 
 from loguru import logger as log
 
-from .scan_artwork import catalog_colors
 from .scan_session import ScanSession
 from .scan_state import ScanStateStore
 
@@ -68,6 +67,5 @@ class SessionRegistry:
         view = self.coordinator.resources
         if view is None:
             raise ValueError('HELLDIVERS 2 resources unavailable')
-        colors = catalog_colors(view.root, view.stratagems, view.generation)
         names = {key: view.locale.get(f'actions.{key}.name') for key in view.stratagems}
-        self.store.save(identity, session, view.stratagems, colors, names)
+        self.store.save(identity, session, view.stratagems, view.colors, names)

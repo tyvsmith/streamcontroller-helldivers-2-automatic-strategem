@@ -176,7 +176,8 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         action = self.action()
         action.get_settings.return_value = {
             'capture_backend': 'screenshot', 'screenshot_folder': '/ignored',
-            'screenshot_trigger': 'script'}
+            'screenshot_trigger': 'hotkey', 'screenshot_delete': False,
+            'image_source_last_fingerprint': 'a' * 64}
         self.plugin_settings.update(
             screenshot_folder='/captures', screenshot_trigger='script',
             screenshot_script='/tmp/save', screenshot_delete=True)
@@ -188,16 +189,6 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         self.assertTrue(self.operation_source(
             action, allow_rescan=True)['allow_rescan'])
 
-    def test_image_source_config_ignores_legacy_history(self):
-        action = self.action()
-        action.get_settings.return_value = {
-            'capture_backend': 'screenshot',
-            'image_source_last_fingerprint': 'a' * 64,
-            'image_source_last_path': '/old/frame.png',
-            'image_source_last_mtime_ns': 1}
-        self.plugin_settings['screenshot_folder'] = '/old'
-        self.assertIsNone(self.operation_source(action)['previous_fingerprint'])
-
     def test_incomplete_global_script_is_preserved_for_preflight(self):
         action = self.action()
         action.get_settings.return_value = {'capture_backend': 'screenshot'}
@@ -208,54 +199,6 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         action = self.action()
         action.get_settings.return_value = {'capture_backend': 'invalid'}
         self.assertEqual(self.mod.capture_backend(action), 'screenshot')
-
-    def test_old_per_action_screenshot_settings_are_ignored(self):
-        action = self.action()
-        action.get_settings.return_value = {
-            'capture_backend': 'screenshot', 'screenshot_folder': '/old',
-            'screenshot_trigger': 'script', 'screenshot_delete': False}
-        self.plugin_settings['screenshot_folder'] = '/global'
-        config = self.operation_source(action)
-        self.assertEqual(config['path'], '/global')
-        self.assertEqual(config['trigger'], 'hotkey')
-        self.assertTrue(config['delete_after_scan'])
-
-    def test_backend_change_tolerates_legacy_history(self):
-        values = {
-            'capture_backend': 'auto',
-            'image_source_last_fingerprint': 'a' * 64,
-            'image_source_last_path': '/captures/frame.png',
-            'image_source_last_mtime_ns': 123}
-        action = self.rendering_action(self.mod.AutomaticStratagemScanner, values)
-        action.get_settings = lambda: dict(values)
-        action.set_settings = lambda updated: (values.clear(), values.update(updated))
-        action.configure('capture_backend', 'gamescope')
-        self.assertEqual(values['image_source_last_fingerprint'], 'a' * 64)
-        self.assertIsNone(self.operation_source(action))
-
-    def test_action_configuration_has_no_screenshot_path_entry(self):
-        action = self.mod.AutomaticStratagemScanner.__new__(self.mod.AutomaticStratagemScanner)
-        action.plugin_base = self.plugin
-        self.plugin.scan_coordinator = self.coordinator
-        action.deck_controller = self.deck
-        action.page = self.page
-        action.get_settings = lambda: {'capture_backend': 'screenshot'}
-        action.configure = Mock()
-        with patch.object(self.mod.Adw, 'EntryRow') as entries:
-            action.get_config_rows()
-        self.assertEqual(entries.call_count, 1)
-
-    def test_action_configuration_does_not_create_file_dialog(self):
-        action = self.mod.AutomaticStratagemScanner.__new__(self.mod.AutomaticStratagemScanner)
-        action.plugin_base = self.plugin
-        self.plugin.scan_coordinator = self.coordinator
-        action.deck_controller = self.deck
-        action.page = self.page
-        action.get_settings = lambda: {'capture_backend': 'screenshot'}
-        action.configure = Mock()
-        with patch.object(self.mod.Gtk.FileDialog, 'new') as dialog:
-            action.get_config_rows()
-        dialog.assert_not_called()
 
     def test_color_filter_is_per_slot(self):
         a=self.mod.AutomaticStratagem.__new__(self.mod.AutomaticStratagem)
@@ -539,27 +482,8 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         self.assertEqual(self.coordinator.reconciler.slot_filters(
             context, self.coordinator.session(first)), {1: 'any', 2: 'blue'})
 
-    def test_scan_mode_selector_is_hidden_but_legacy_setting_is_preserved(self):
-        action = self.mod.AutomaticStratagemScanner.__new__(self.mod.AutomaticStratagemScanner)
-        action.plugin_base = self.plugin
-        self.plugin.scan_coordinator = self.coordinator
-        action.deck_controller = self.deck
-        action.page = self.page
-        action.get_settings = lambda: {}
-        action.configure = Mock()
-        with patch.object(self.mod.Adw, 'ComboRow') as create:
-            action.get_config_rows()
-        self.assertEqual(create.call_count, 1)
-        self.assertEqual(self.mod.scan_mode(action), 'update')
-        action.get_settings = lambda: {'scan_mode': 'new_page'}
-        self.assertEqual(self.mod.scan_mode(action), 'new_page')
-
     def test_changing_mode_preserves_existing_source_assignments(self):
-        action = self.mod.AutomaticStratagemScanner.__new__(self.mod.AutomaticStratagemScanner)
-        action.plugin_base = self.plugin
-        self.plugin.scan_coordinator = self.coordinator
-        action.deck_controller = self.deck
-        action.page = self.page
+        action = self.rendering_action(self.mod.AutomaticStratagemScanner)
         settings = {}
         action.get_settings = lambda: dict(settings)
         action.set_settings = lambda value: settings.update(value)
@@ -568,7 +492,9 @@ class ActionConfigurationTests(ActionTestHarness, unittest.TestCase):
         token = session.begin([1])
         session.finish(token, {'status': 'matched', 'rows': [{'id': 'A'}]}, self.plugin.stratagems)
         before = session.snapshot()
+        self.assertEqual(self.mod.scan_mode(action), 'update')
         action.configure('scan_mode', 'new_page')
+        self.assertEqual(self.mod.scan_mode(action), 'new_page')
         self.assertEqual(session.snapshot(), before)
         self.assertIs(self.coordinator.session(action), session)
 

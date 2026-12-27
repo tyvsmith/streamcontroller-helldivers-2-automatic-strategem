@@ -1,4 +1,3 @@
-from automatic_stratagems.scanner.resources import catalog_root
 """Exercise action-to-page completion with a real offline scanner process."""
 import json
 import os
@@ -13,6 +12,7 @@ from unittest.mock import Mock, patch
 
 
 from automatic_stratagems import scan_runner
+from automatic_stratagems.scanner.resources import catalog_root
 from automatic_stratagems.scan_session import ScanSession
 from automatic_stratagems.temporary_scan_page import TemporaryScanPages
 from .action_test_support import ActionTestHarness
@@ -29,10 +29,7 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.plugin.PATH = str(ROOT)
-        self.plugin.upstream_path = str(catalog_root())
-        from automatic_stratagems.go_cli import entries
-        items = entries(json.loads((catalog_root() / 'catalog.json').read_bytes()))
-        self.plugin.stratagems = {k: v['directions'] for k, v in items.items()}
+        self.plugin.stratagems = {'Railgun': ['UP'], 'ReinforcementBeacon': ['UP', 'DOWN', 'RIGHT', 'LEFT', 'UP']}
         self.source = self.root / 'source.json'
         self.source.write_text('{"keys": {}}')
         self.deck = Deck(self.source)
@@ -61,8 +58,6 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.launch_gate = threading.Event()
         self.launch_gate.set()
         self.addCleanup(self.cleanup_workers)
-        self.expected = json.loads((ROOT / 'fixtures/manifest.json').read_text())['expected']['ids']
-        self.image_path = ROOT / 'fixtures/hud.jpg'
 
     def cleanup_workers(self):
         self.coordinator.cancel_all()
@@ -75,7 +70,7 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
                 process.kill()
                 process.wait(timeout=5)
 
-    def start_replay(self):
+    def start_replay(self, command=None):
         real_popen = subprocess.Popen
         real_thread = threading.Thread
 
@@ -92,10 +87,14 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
             self.threads.append(worker)
             return worker
 
-        command = [sys.executable, '-m', 'automatic_stratagems.scanner',
-                   '--image', str(self.image_path), '--workers', '1', '--json']
-        # Replace live acquisition and its prerequisites; keep recognition,
-        # process supervision, report validation, sessions, and persistence real.
+        if command is None:
+            # Replay the first worker row. Cancellation must work even with a valid result.
+            report = {'schema_version': 1, 'mode': 'mission', 'status': 'matched',
+                      'rows': [{'id': 'ReinforcementBeacon', 'name': 'Reinforce',
+                                'sequence': self.plugin.stratagems['ReinforcementBeacon'],
+                                'box': [104, 162, 87, 87], 'score': .97, 'reason': 'icon'}],
+                      'warnings': []}
+            command = [sys.executable, '-c', 'import sys; print(sys.argv[1])', json.dumps(report)]
         for replacement in (
             patch.object(scan_runner, 'check_scan_setup'),
             patch.object(scan_runner, 'resolve_scanner_runtime', return_value=Mock(
@@ -128,8 +127,22 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.assertEqual(self.source_state.read_bytes(), self.source_state_bytes)
 
     def test_real_report_creates_page_and_persists_exact_assignments(self):
+        from importlib import import_module
+        from .package_loader import plugin_module
+
+        adapter = import_module(plugin_module('plugin_adapters.companion'))
+        host = adapter.CompanionHost(self.host.config, self.plugin)
+        host.root = catalog_root()
+        self.host.refresh_resources = host.refresh_resources
+        self.coordinator.replace_resources(host.refresh_resources(), None)
+        self.plugin.stratagems = self.coordinator.resources.stratagems
+        colors = {'EagleAirSupport': 'red', 'MachineGunSentry': 'green',
+                  'Railgun': 'blue', 'ReinforcementBeacon': 'yellow'}
+        self.assertEqual({key: self.coordinator.resources.colors.get(key) for key in colors}, colors)
+        expected = json.loads((ROOT / 'fixtures/manifest.json').read_text())['expected']['ids']
         before = self.coordinator.session(self.opener).checkpoint()
-        self.start_replay()
+        self.start_replay([sys.executable, '-m', 'automatic_stratagems.scanner',
+                           '--image', str(ROOT / 'fixtures/hud.jpg'), '--workers', '1', '--json'])
         self.join_worker()
         self.assertEqual(self.deck.active_page.json_path, str(self.source))
         self.assertFalse(list((self.root / 'pages').glob('*.json')))
@@ -141,8 +154,8 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         saved = self.coordinator.store.load(
             dict(deck=self.deck.serial_number(), page=generated, group='default'),
             self.plugin.stratagems)
-        self.assertEqual([row['id'] for row in saved.latest_report()['rows']], self.expected)
-        self.assertEqual([key for key in saved.snapshot().assignments.values() if key], self.expected)
+        self.assertEqual([row['id'] for row in saved.latest_report()['rows']], expected)
+        self.assertEqual([key for key in saved.snapshot().assignments.values() if key], expected)
         self.assert_source_preserved(before)
         self.assertEqual(json.loads(self.source.read_text()), {'keys': {}})
 
@@ -170,7 +183,7 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.assert_source_preserved(before)
         self.assertEqual(self.deck.active_page.json_path, str(self.source))
 
-    def test_cancel_rejects_already_queued_real_report(self):
+    def test_cancel_rejects_already_queued_report(self):
         before = self.coordinator.session(self.opener).checkpoint()
         self.start_replay()
         self.join_worker()

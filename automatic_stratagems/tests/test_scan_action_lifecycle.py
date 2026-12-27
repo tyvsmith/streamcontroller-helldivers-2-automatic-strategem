@@ -12,16 +12,6 @@ from .action_test_support import ActionTestHarness
 
 
 class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
-    def test_automatic_stratagems_require_explicit_opt_in(self):
-        for settings in ({}, {'automatic_stratagems_enabled': False},
-                         {'automatic_stratagems_enabled': 'true'}):
-            self.plugin.get_settings = lambda: settings
-            self.assertFalse(self.coordinator.enabled)
-            with patch.object(self.mod.scan_lifecycle, 'Thread') as thread:
-                self.coordinator.start(self.action())
-                thread.assert_not_called()
-            self.assertFalse(self.coordinator.operation_lock.locked())
-
     def test_disabled_buttons_preserve_assignments_and_block_execution_and_clear(self):
         action = self.rendering_action(self.mod.AutomaticStratagem)
         session = self.coordinator.session(action)
@@ -29,8 +19,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         session.finish(token, {'status': 'matched', 'rows': [{'id': 'A'}]}, self.plugin.stratagems)
         action.displayed = (session.snapshot().revision, 1, 'A')
         action.on_key_down()
-        self.plugin.get_settings = lambda: {}
-        self.coordinator.settings_changed()
+        self.coordinator.disable_compatibility('unsupported')
         with patch.object(self.host, 'dispatch') as execute:
             action.on_key_short_up()
             execute.assert_not_called()
@@ -40,8 +29,6 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             button = self.rendering_action(cls)
             button.render()
             button.set_bottom_label.assert_called_with('Disabled')
-        self.plugin.get_settings = lambda: {'automatic_stratagems_enabled': True}
-        self.coordinator.settings_changed()
         self.assertEqual(session.snapshot().assignments[1], 'A')
 
     def test_disabling_scan_rejects_pending_result_and_worker_releases_lock(self):
@@ -50,16 +37,13 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         action.on_ready_called = True
         session = self.coordinator.session(action)
         with patch.object(self.mod.scan_lifecycle, 'Thread') as thread, \
-             patch.object(self.mod.scan_lifecycle, 'catalog_colors', return_value={}), \
              patch.object(self.mod.scan_lifecycle, 'run_scan', return_value={'status':'matched', 'rows':[{'id':'A'}]}), \
              patch.object(self.mod.scan_lifecycle.GLib, 'idle_add', side_effect=lambda f,*args:f(*args)):
             self.coordinator.start(action, replace=True)
             worker = thread.call_args.kwargs['target']
             self.assertTrue(self.coordinator.operation_lock.locked())
-            self.plugin.get_settings = lambda: {}
-            self.coordinator.settings_changed()
+            self.coordinator.disable_compatibility('unsupported')
             self.assertTrue(self.coordinator.operation_lock.locked())
-            self.plugin.get_settings = lambda: {'automatic_stratagems_enabled': True}
             worker()
         self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertNotIn('A', session.snapshot().assignments.values())
@@ -76,13 +60,17 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.assertFalse(s.finish(token,{'status':'matched','rows':[{'id':'A'}]},self.plugin.stratagems))
 
     def test_busy_input_does_not_launch_scanner(self):
-        a=self.action(); other=self.action(); self.coordinator.operation_lock.acquire()
+        a, other = self.action(), self.action()
+        session = self.coordinator.session(a)
+        before = session.snapshot()
+        self.coordinator.operation_lock.acquire()
         with patch.object(self.mod.scan_lifecycle,'Thread') as thread:
             self.coordinator.start(a)
             thread.assert_not_called()
         a.show_error.assert_called_once_with(duration=3)
         other.show_error.assert_not_called()
         self.coordinator.operation_lock.release()
+        self.assertEqual(session.snapshot(), before)
 
     def test_active_session_rejection_marks_only_initiator_busy(self):
         action = self.action()
@@ -195,8 +183,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
                 while time.monotonic() < deadline and not child_pid.exists():
                     time.sleep(.01)
                 self.assertTrue(child_pid.exists())
-                self.plugin.get_settings = lambda: {}
-                self.coordinator.settings_changed()
+                self.coordinator.disable_compatibility('unsupported')
                 self.wait_for_input_release()
             pid = int(child_pid.read_text())
             self.assertFalse(Path(f'/proc/{pid}').exists())
@@ -266,8 +253,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             setup.start()
             self.assertTrue(entered.wait(3))
             self.assertIn(self.coordinator.context(action), self.coordinator.active_scans)
-            self.plugin.get_settings = lambda: {}
-            self.coordinator.settings_changed()
+            self.coordinator.disable_compatibility('unsupported')
             resume.set()
             setup.join(3)
         self.assertFalse(setup.is_alive())
@@ -308,7 +294,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         scanner_thread.start.assert_not_called()
         self.assertFalse(self.coordinator.operation_lock.locked())
 
-    def test_disable_after_worker_exit_rejects_queued_completion_after_reenable(self):
+    def test_disable_after_worker_exit_rejects_queued_completion(self):
         action = self.rendering_action(self.mod.AutomaticStratagem)
         action.on_ready_called = True
         self.coordinator.actions.add(action)
@@ -320,10 +306,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             self.coordinator.start(action, replace=True)
             self.wait_for_input_release()
         self.assertEqual(self.coordinator.active_scans, {})
-        self.plugin.get_settings = lambda: {}
-        self.coordinator.settings_changed()
-        self.plugin.get_settings = lambda: {'automatic_stratagems_enabled': True}
-        self.coordinator.settings_changed()
+        self.coordinator.disable_compatibility('unsupported')
         callback, args = queued.pop()
         callback(*args)
         self.assertNotIn('A', self.coordinator.session(action).snapshot().assignments.values())
@@ -523,7 +506,7 @@ class ActionEntryExitTests(ActionTestHarness, unittest.TestCase):
 
     def test_tapping_an_empty_slot_while_disabled_does_nothing(self):
         action, _ = self.pressed_slot()
-        self.plugin_settings['automatic_stratagems_enabled'] = False
+        self.coordinator.disable_compatibility('unsupported')
         with patch.object(self.coordinator, 'start') as start:
             action.on_key_short_up()
         start.assert_not_called()
@@ -542,13 +525,19 @@ class ActionEntryExitTests(ActionTestHarness, unittest.TestCase):
         action.on_key_down()
         return action
 
-    def test_a_page_opener_with_a_cached_page_opens_it_without_scanning(self):
-        action = self.page_opener()
-        with patch.object(self.coordinator, 'open_cached_page', return_value=True), \
-             patch.object(self.coordinator, 'start') as start:
-            action.on_key_short_up()
-        start.assert_not_called()
-        action.show_error.assert_not_called()
+    def test_page_opener_scans_only_on_cache_miss(self):
+        for cached in (True, False):
+            action = self.page_opener()
+            with self.subTest(cached=cached), \
+                 patch.object(self.coordinator, 'open_cached_page', return_value=cached) as open_page, \
+                 patch.object(self.coordinator, 'start') as start:
+                action.on_key_short_up()
+                open_page.assert_called_once_with(action)
+                if cached:
+                    start.assert_not_called()
+                else:
+                    start.assert_called_once_with(action, replace=True)
+                action.show_error.assert_not_called()
 
     def test_a_page_opener_whose_cache_cannot_open_is_marked_without_scanning(self):
         action = self.page_opener()

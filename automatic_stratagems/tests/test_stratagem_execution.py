@@ -47,7 +47,7 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
         (root / 'hud').mkdir(parents=True)
         (root / 'disabled').mkdir()
         icon = {'file': 'icons/A.png', 'hud': 'hud/A.png', 'disabled': 'disabled/A.png'}
-        item = {'id': 'A', 'directions': ['UP'], 'icon': icon}
+        item = {'id': 'A', 'category': 'offensive', 'directions': ['UP'], 'icon': icon}
         (root / 'catalog.json').write_text(json.dumps({'schema_version': 1, 'stratagems': [item]}))
         source = Image.new('RGBA', (16, 16), '#803030')
         source.paste('red', (4, 0, 12, 16))

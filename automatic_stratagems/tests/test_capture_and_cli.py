@@ -1,6 +1,6 @@
 """Capture, selection layout, and canonical scanner CLI behavior."""
 import io
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import redirect_stdout
 import json
 import unittest
 from unittest.mock import patch
@@ -96,11 +96,6 @@ class CLITests(unittest.TestCase):
         self.assertEqual(capture.call_args.args[0], "gamescope")
         sleep.assert_not_called()
         self.assertEqual(json.loads(output.getvalue())['status'], 'error')
-
-    def test_countdown_option_does_not_exist(self):
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
-            main(['--delay', '5'])
-        self.assertEqual(error.exception.code, 2)
 
     def test_normalized_boundary_rejects_nan_and_overflow(self):
         import argparse

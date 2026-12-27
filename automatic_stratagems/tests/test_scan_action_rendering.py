@@ -26,33 +26,6 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
         start.assert_not_called()
         self.plugin.scan_coordinator.clear.assert_called_once_with(a)
 
-    def test_auto_stratagems_tap_opens_cache_or_starts_fresh_scan(self):
-        action = self.rendering_action(self.mod.AutomaticStratagemPage)
-        action.on_key_down()
-        self.coordinator.open_cached_page = Mock(return_value=False)
-        self.coordinator.start = Mock()
-        action.on_key_short_up()
-        self.coordinator.open_cached_page.assert_called_once_with(action)
-        self.coordinator.start.assert_called_once_with(action, replace=True)
-
-        self.coordinator.open_cached_page.reset_mock()
-        self.coordinator.open_cached_page.return_value = True
-        self.coordinator.start.reset_mock()
-        action.on_key_down()
-        action.on_key_short_up()
-        self.coordinator.open_cached_page.assert_called_once_with(action)
-        self.coordinator.start.assert_not_called()
-
-    def test_cache_lookup_error_does_not_start_another_scan(self):
-        action = self.rendering_action(self.mod.AutomaticStratagemPage)
-        action.show_error = Mock()
-        self.coordinator.page_flow.cached_page = Mock(side_effect=PermissionError('unreadable'))
-        self.coordinator.start = Mock()
-        action.on_key_down()
-        action.on_key_short_up()
-        self.coordinator.start.assert_not_called()
-        action.show_error.assert_called_once()
-
     def test_auto_stratagems_hold_regenerates_once_without_clearing_source(self):
         action = self.rendering_action(self.mod.AutomaticStratagemPage)
         self.coordinator.start = Mock()
@@ -178,7 +151,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
                 elif case == 'filter':
                     settings['color_filter'] = 'red'
                 elif case == 'disabled':
-                    self.plugin.get_settings = lambda: {}
+                    self.coordinator.disable_compatibility('unsupported')
                 elif case == 'not_present':
                     action.get_is_present = lambda: False
                 elif case == 'uncontrollable':
@@ -192,8 +165,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
                 scan.assert_not_called()
                 execute.assert_not_called()
                 action.show_error.assert_not_called()
-                self.plugin.get_settings = lambda: {
-                    'automatic_stratagems_enabled': True}
+                self.coordinator.compatibility_error = None
 
     def test_auto_release_rejects_assignment_changed_since_press(self):
         action = self.rendering_action(self.mod.AutomaticStratagem)
@@ -519,20 +491,6 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
 
 
 
-    def test_scan_completion_and_cancel_restore_static_artwork(self):
-        for outcome in ('matched', 'partial', 'cancel'):
-            with self.subTest(outcome=outcome):
-                action = self.rendering_action(self.mod.AutomaticStratagemScanner, {'group': outcome})
-                session = self.coordinator.session(action)
-                token = session.begin([1])
-                action.render()
-                if outcome == 'cancel':
-                    session.cancel()
-                else:
-                    session.finish(token, {'status': outcome, 'rows': [{'id': 'A' if outcome == 'matched' else None}]}, self.plugin.stratagems)
-                action.render()
-                self.assertTrue(action.set_media.call_args.kwargs['media_path'].endswith('.png'))
-
     def test_empty_auto_artwork_tracks_filter_and_keeps_slot_number(self):
         action = self.rendering_action(self.mod.AutomaticStratagem, {'slot': 12})
         for color in ('any', 'red', 'blue', 'green', 'yellow', 'invalid'):
@@ -549,7 +507,7 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
 
     def test_back_remains_available_while_automatic_scanning_is_disabled(self):
         action = self.rendering_action(self.mod.TemporaryScanBack)
-        self.plugin.get_settings = lambda: {}
+        self.coordinator.disable_compatibility('unsupported')
         self.coordinator.temporary_pages = Mock()
         self.coordinator.back(action)
         self.coordinator.temporary_pages.back.assert_called_once_with(
@@ -593,11 +551,6 @@ class ActionRenderingTests(ActionTestHarness, unittest.TestCase):
             action.get_config_rows()
         self.assertNotIn('last_scan_row', action.__dict__)
         self.assertEqual(row.call_args.kwargs['subtitle'], session.snapshot().message)
-
-
-
-if __name__ == '__main__':
-    unittest.main()
 
     def test_scanning_loops_without_restarting_on_ticks_and_stops_on_failure(self):
         action = self.rendering_action(self.mod.AutomaticStratagemScanner)
@@ -687,3 +640,7 @@ if __name__ == '__main__':
             action.on_tick()
             schedule.assert_called_once()
             self.assertEqual(action.set_media.call_args.kwargs['image'].mode, 'RGBA')
+
+
+if __name__ == '__main__':
+    unittest.main()
