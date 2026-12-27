@@ -3,7 +3,7 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 @lru_cache(maxsize=512)
 def icon_color(path, generation=None):
@@ -37,6 +37,10 @@ def catalog_colors(root, keys, generation=None):
 def badged_icon(path, generation=None):
     with Image.open(path) as source:
         image = source.convert('RGBA')
+    return badge(image)
+
+
+def badge(image):
     size = min(image.size)
     diameter = round(size * .25)
     margin = max(1, round(size * .02))
@@ -50,30 +54,50 @@ def badged_icon(path, generation=None):
     return image
 
 
-@lru_cache(maxsize=32)
-def cooldown_layers(path, generation, stale, size):
-    if stale:
-        icon = badged_icon(path, generation)
-    else:
-        with Image.open(path) as source:
-            icon = source.convert('RGBA')
-    icon = icon.resize(size, Image.Resampling.LANCZOS)
-    color = Image.new('RGBA', size, '#00475c')
+# Opaque equivalents of the translucent HUD panels on a dark background.
+HUD = {
+    'offensive': ('#ffa385', '#53393f', 'B', 91),
+    'supply': ('#8dffff', '#2e505b', 'R', 87),
+    'defensive': ('#b9ff85', '#576753', 'B', 80),
+    'mission': ('#ffffac', '#5c5d42', 'B', 104),
+}
+
+
+@lru_cache(maxsize=128)
+def hud_layers(path, generation, category, size):
+    border, background, channel, tint = HUD.get(category, HUD['mission'])
+    with Image.open(path) as source:
+        # Recover the tint/cream blend from the catalog's highest-contrast channel.
+        source = source.convert('RGBA')
+        icon = ImageOps.colorize(source.getchannel(channel), border, 'white',
+                                 blackpoint=tint, whitepoint=247 if channel == 'R' else 217)
+        icon.putalpha(source.getchannel('A'))
+        icon = icon.resize(size, Image.Resampling.LANCZOS)
+    color = Image.new('RGBA', size, background)
     color.alpha_composite(icon)
-    gray = Image.new('RGBA', size, '#292929')
-    muted = icon.convert('L').point(lambda v: v * .58).convert('RGBA')
-    muted.putalpha(icon.getchannel('A'))
-    gray.alpha_composite(muted)
+    draw = ImageDraw.Draw(color)
+    w, h = size
+    stroke = max(1, round(min(size) * 5 / 86))
+    if Path(path).stem.startswith('Bomber'):
+        # Buzzard call-ins have a dotted frame.
+        for i in range(9):
+            x, y = round(i * (w - stroke) / 8), round(i * (h - stroke) / 8)
+            for left, top in ((0, y), (w-stroke, y), (x, 0), (x, h-stroke)):
+                color.paste(border, (left, top, left+stroke, top+stroke))
+    else:
+        draw.rectangle((0, 0, w-1, h-1), outline=border, width=stroke)
+    gray = color.convert('L').point(lambda v: 26 + v * .50).convert('RGBA')
     return color, gray
 
 
-def cooldown_icon(path, generation, stale, level, size):
-    color, gray = cooldown_layers(path, generation, stale, size)
+def hud_icon(view, key, size, level=None):
+    path = str(view.root / 'icons' / f'{key}.png')
+    color, gray = hud_layers(path, view.generation, view.categories.get(key), tuple(size))
+    if level is None:
+        return color.copy()
     result = gray.copy()
-    edge = round(result.height * level / 100)
+    edge = min(result.height - 1, round(result.height * level / 100))
     if edge:
         result.paste(color.crop((0, 0, result.width, edge)), (0, 0))
-    if 0 < level < 100:
-        y = min(edge, result.height - 1)
-        result.paste('white', (0, y, result.width, y + 1))
+        result.paste('white', (0, edge, result.width, edge + 1))
     return result

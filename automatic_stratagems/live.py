@@ -4,13 +4,12 @@ import os
 import signal
 import subprocess
 from threading import Thread
-from time import monotonic, time
+from time import time
 
 from gi.repository import GLib
 from loguru import logger
 from src.backend.PluginManager.InputBases import KeyAction
 
-from .cooldowns import Cooldowns
 from .go_cli import BINARY
 
 
@@ -50,9 +49,7 @@ class LiveHUD(KeyAction):
             return
         self.process = proc
         self.arrivals = {}
-        self.cooldowns = Cooldowns()
         self.levels = {}
-        self.sequence = None
         self.frame_ms = 0
         self.block_until = 0
         plugin.live = self
@@ -67,23 +64,14 @@ class LiveHUD(KeyAction):
         if not self.visible():
             self.stop()
             return False
-        self.refresh_buttons()
         return True
-
-    def refresh_buttons(self):
-        now = monotonic()
-        levels = self.cooldowns.levels(now)
-        arrivals = self.cooldowns.arrivals(now)
-        if levels != self.levels or arrivals != self.arrivals:
-            self.levels, self.arrivals = levels, arrivals
-            self.redraw()
 
     def read(self, proc):
         try:
             with proc.stdout:
                 for line in proc.stdout:
                     snapshot = json.loads(line)
-                    if snapshot['schema_version'] != 1:
+                    if snapshot['schema_version'] != 1 or 'timers' not in snapshot:
                         raise ValueError('Unsupported HUD stream')
                     GLib.idle_add(self.update_hud, proc, snapshot)
         except Exception:
@@ -98,21 +86,21 @@ class LiveHUD(KeyAction):
         if not self.check_page(proc):
             return
         layout, tiles = snapshot['layout'], snapshot['tiles']
-        frame_ms, sequence = snapshot['frame_ms'], snapshot['sequence']
+        frame_ms = snapshot['frame_ms']
         states = {t['id']: t['state'] for t in tiles if t.get('id')}
-        if sequence != self.sequence:
-            self.sequence = sequence
-            if layout == 'loadout':
-                self.cooldowns = Cooldowns()
-            elif layout == 'mission':
-                self.cooldowns.observe(tiles, monotonic() - max(0, time() - frame_ms / 1000))
         expanded = layout == 'mission' and 'arrows' in states.values()
         self.frame_ms = frame_ms if expanded else 0
         label = 'Live ON' if expanded else 'Tracking' if layout == 'mission' else 'No HUD'
         if self._label != label:
             self.set_center_label(label)
             self._label = label
-        self.refresh_buttons()
+        timers = snapshot['timers']
+        levels = {key: t['percent'] for key, t in timers.items()}
+        arrivals = {key: t.get('remaining_seconds', 0) for key, t in timers.items()
+                    if t['state'] == 'inbound'}
+        if levels != self.levels or arrivals != self.arrivals:
+            self.levels, self.arrivals = levels, arrivals
+            self.redraw()
 
     def menu_open(self):
         # Standalone notifications never authorize arrows alone.
@@ -129,6 +117,10 @@ class LiveHUD(KeyAction):
         for action in list(self.plugin_base.scan_coordinator.actions):
             if action.page is self.page and action.get_is_present():
                 action.render()
+
+        for action in list(getattr(self.plugin_base, 'saved_actions', ())):
+            if action.page is self.page and action.get_is_present():
+                action.on_ready()
 
     @staticmethod
     def terminate(proc):

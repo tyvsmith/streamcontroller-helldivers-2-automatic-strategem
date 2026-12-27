@@ -1,5 +1,6 @@
 """The coordinator guards an assignment before delegating its current sequence."""
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -30,11 +31,10 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
                 self.assertTrue(self.coordinator.dispatch('A', view, lambda: True, self.page))
                 self.host.dispatch.assert_called_with('A', ['UP'], menu_open=expected)
 
-    def test_hidden_cooldown_runs_until_expiry_or_visible_arrows(self):
+    def test_live_timer_frames_render_over_the_whole_key(self):
         live = self.plugin.live = self.rendering_action(self.live_module.LiveHUD)
         live.visible = lambda: True
         live.process = Mock()
-        live.cooldowns = self.live_module.Cooldowns()
         live.arrivals, live.levels, live.sequence = {}, {}, None
         root = Path(self.enterContext(TemporaryDirectory()))
         path = root / 'icons' / 'A.png'
@@ -43,7 +43,7 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
         source.paste('red', (4, 0, 12, 16))
         source.save(path)
         self.plugin.upstream_path = root
-        self.coordinator.replace_resources(self.host.refresh_resources(), None)
+        self.coordinator.replace_resources(replace(self.host.refresh_resources(), categories={'A': 'offensive'}), None)
         button = self.rendering_action(self.mod.AutomaticStratagem)
         button.deck_controller = Mock()
         button.deck_controller.get_key_image_size.return_value = (8, 8)
@@ -56,8 +56,8 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
             icon = button.set_media.call_args.kwargs['image']
             self.assertEqual(icon.size, (8, 8))
             for y in range(icon.height):
-                if not rows or y != rows:
-                    self.assertNotEqual(icon.getpixel((0, y)), icon.getpixel((4, y)))
+                if 0 < y < 7 and y != rows:
+                    self.assertNotEqual(icon.getpixel((1, y)), icon.getpixel((4, y)))
                 for x in range(icon.width):
                     r, g, b, a = icon.getpixel((x, y))
                     self.assertEqual(a, 255)
@@ -70,66 +70,25 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
                         self.assertEqual(g, b)
                         self.assertLess(r, 255)
 
-        timer = dict(id='A', state='cooldown', remaining_seconds=30, progress=.25)
-        with patch.object(self.live_module, 'time', return_value=1000), patch.object(
-                self.live_module, 'monotonic', return_value=100) as clock:
-            def frame(seq, tiles):
-                live.update_hud(live.process, dict(layout='mission' if tiles else 'none',
-                                                   frame_ms=1000000, sequence=seq, tiles=tiles))
-            clock.return_value = 87
-            inbound = dict(id='A', state='inbound', remaining_seconds=9)
-            frame(0, [inbound])
-            button.set_center_label.assert_called_with('IN 9s')
-            self.assertEqual(live.frame_ms, 0)
-            check_fill(0)
-            clock.return_value = 92
-            frame(0, [inbound])
-            button.set_center_label.assert_called_with('IN 4s')
-            clock.return_value = 97
-            live.check_page(live.process)
-            button.set_center_label.assert_called_with('')
-            check_fill(0)
-            clock.return_value = 100
-            live.check_page(live.process)
-            button.set_media.assert_called_with(media_path=str(path))
-            frame(1, [timer])
-            button.set_center_label.assert_called_with('')
-            check_fill(2)
-            clock.return_value = 110
-            frame(1, [timer])
-            frame(2, [dict(timer, remaining_seconds=20, progress=.5)])
-            frame(3, [dict(timer, remaining_seconds=509)])
-            frame(4, [])
-            self.assertEqual(live.levels, {'A': 50})
-            clock.return_value = 128
-            live.check_page(live.process)
-            self.assertEqual(live.levels, {'A': 95})
-            clock.return_value = 130
-            live.check_page(live.process)
-            self.assertEqual(live.levels, {})
-            frame(5, [dict(id='A', state='cooldown', progress=.5)])
-            clock.return_value = 140
-            live.check_page(live.process)
-            check_fill(6)
-            frame(6, [dict(id='A', state='arrows')])
-            button.set_media.assert_called_with(media_path=str(path))
-            for change in button.set_background_color.call_args_list:
-                self.assertEqual(change.args, ([0, 0, 0, 255],))
-            self.assertEqual(live.levels, {})
+        def frame(timers):
+            live.update_hud(live.process, dict(layout='none', frame_ms=1000000,
+                                               tiles=[], timers=timers))
 
-    def test_estimate_requires_cooldown_evidence(self):
-        timers = self.live_module.Cooldowns()
-        timers.observe([dict(id='A', state='overlay', progress=.2)], 0)
-        self.assertEqual(timers.levels(0), {})
-        timers.observe([dict(id='A', state='cooldown', progress=.2)], 0)
-        timers.observe([dict(id='A', state='cooldown', progress=.3)], 10)
-        timers.observe([dict(id='A', state='cooldown', progress=.6)], 20)
-        self.assertEqual(timers.levels(30), {'A': 80})
-        timers.observe([dict(id='B', state='cooldown', progress=.2)], 50)
-        timers.observe([dict(id='C', state='cooldown', progress=.25)], 50)
-        timers.observe([dict(id='C', state='cooldown', progress=.5)], 90)
-        timers.observe([dict(id='C', state='cooldown', progress=.75)], 130)
-        self.assertEqual(timers.levels(170), {'B': 20})
+        frame({'A': dict(state='inbound', remaining_seconds=9, percent=0)})
+        button.set_center_label.assert_called_with('IN 9s')
+        self.assertEqual(live.frame_ms, 0)
+        check_fill(0)
+        for percent, rows in ((25, 2), (75, 6)):
+            frame({'A': dict(state='cooldown', percent=percent)})
+            button.set_center_label.assert_called_with('')
+            check_fill(rows)
+        frame({})
+        ready = button.set_media.call_args.kwargs['image']
+        red, green, blue, _ = ready.getpixel((0, 7))
+        self.assertGreater(red, max(green, blue))
+        self.assertEqual(ready.getpixel((0, 7)), ready.getpixel((7, 0)))
+        self.assertNotEqual(ready.getpixel((0, 7)), ready.getpixel((1, 6)))
+        self.assertEqual(live.levels, {})
 
     def test_preserves_runtime_rejection_and_releases_lock(self):
         self.host.dispatch.return_value = False

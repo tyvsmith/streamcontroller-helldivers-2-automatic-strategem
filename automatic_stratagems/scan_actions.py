@@ -25,7 +25,7 @@ from .slot_reconciliation import (
     resolved_layout as _resolved_layout,
     settings_color_filter as _settings_color_filter,
 )
-from .scan_artwork import badged_icon, cooldown_icon
+from .scan_artwork import badge, badged_icon, hud_icon
 from .loading_animation import LoadingAnimation
 
 
@@ -655,9 +655,10 @@ class AutomaticStratagem(ScanActionBase):
     def assignment_icon(self, key, stale, level):
         view = self.coordinator.resources
         path = str(Path(view.root) / 'icons' / (key + '.png'))
-        if level is not None:
+        if view.categories is not None:
             size = self.deck_controller.get_key_image_size() or (72, 72)
-            self.set_media(image=cooldown_icon(path, view.generation, stale, level, size), size=1.0)
+            icon = hud_icon(view, key, size, level)
+            self.set_media(image=badge(icon) if stale else icon, size=1.0)
         elif stale:
             self.set_media(image=badged_icon(path, view.generation).copy())
         else:

@@ -11,6 +11,7 @@ from src.backend.PluginManager.ActionInputSupport import ActionInputSupport
 from src.backend.DeckManagement.InputIdentifier import Input
 
 from .automatic_stratagems.live import LiveHUD
+from .automatic_stratagems.scan_artwork import hud_icon
 from .automatic_stratagems.host import FeatureConfig
 from .automatic_stratagems.integration import create_integration
 from .plugin_adapters.companion import CompanionHost, MODIFIERS
@@ -116,9 +117,16 @@ class SavedStratagem(KeyAction):
         if key not in view.stratagems:
             self.set_center_label('Rescan')
             return
-        self.set_media(media_path=str(view.root / 'icons' / f'{key}.png'))
+        live = self.plugin_base.live
+        active = live is not None and live.page is self.page
+        level = live.levels.get(key) if active else None
+        arrival = live.arrivals.get(key) if active else None
+        size = self.deck_controller.get_key_image_size() or (72, 72)
+        self.set_media(image=hud_icon(view, key, size, level), size=1.0)
         for pos in ('top', 'center', 'bottom'):
             text = view.locale.get(f'actions.{key}.labels.{pos}', '') if view.show_labels else ''
+            if pos == 'center' and arrival:
+                text = f'IN {arrival}s'
             getattr(self, f'set_{pos}_label')(text)
 
     def on_key_down(self, data=None):

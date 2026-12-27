@@ -51,7 +51,8 @@ class CompanionHost:
                     names[f'actions.{key}.labels.{position}'] = word[:12]
                 codes[key] = tuple(item['directions'])
             self.view = ResourceView(generation, self.root, MappingProxyType(codes),
-                                     MappingProxyType(names), labels)
+                                     MappingProxyType(names), labels,
+                                     {key: item.get("category") for key, item in items.items()})
             return self.view
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             raise FeatureUnavailable(f'Check Scanner setup: {error}') from error
