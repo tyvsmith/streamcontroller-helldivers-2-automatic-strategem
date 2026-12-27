@@ -1,7 +1,6 @@
 """Provide a stable catalog snapshot and serialize local keyboard input."""
 import json
 import logging
-from pathlib import Path
 from threading import RLock
 from time import sleep
 from types import MappingProxyType
@@ -43,8 +42,12 @@ class CompanionHost:
                 raise ValueError('Empty catalog')
             names, codes, artwork = {}, {}, {}
             for key, item in items.items():
-                mask = item['icon'].get('mask') or ''
-                artwork[key] = item.get('category'), Path(mask).name
+                icon = item['icon']
+                if (icon.get('hud') == f'hud/{key}.png'
+                        and icon.get('disabled') == f'disabled/{key}.png'):
+                    artwork[key] = icon['hud'], icon['disabled']
+                else:
+                    artwork[key] = icon['file'], ''
                 name = item.get('name') or key
                 names[f'actions.{key}.name'] = name
                 words = name.split(maxsplit=2)

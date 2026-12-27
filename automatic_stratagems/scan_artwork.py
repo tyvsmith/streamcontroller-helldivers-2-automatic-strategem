@@ -54,50 +54,20 @@ def badge(image):
     return image
 
 
-# Opaque equivalents of the translucent HUD panels on a dark background.
-HUD = {
-    'offensive': ('#ffa385', '#53393f'),
-    'supply': ('#8dffff', '#2e505b'),
-    'defensive': ('#b9ff85', '#576753'),
-    'mission': ('#ffffac', '#5c5d42'),
-}
-
-
 @lru_cache(maxsize=128)
-def hud_layers(path, generation, category, mask, size):
-    border, background = HUD.get(category, HUD['mission'])
-    color = Image.new('RGBA', size, background)
-    if mask and (Path(path).parent.parent / 'masks' / mask).is_file():
-        # The game stores category ink in red and white ink in green.
-        with Image.open(Path(path).parent.parent / 'masks' / mask) as source:
-            weights = source.convert('RGB').resize(size, Image.Resampling.LANCZOS)
-        tint, white = weights.getchannel('R'), weights.getchannel('G')
-        ink = Image.new('RGBA', size, border)
-        ink.putalpha(tint)
-        color.alpha_composite(ink)
-        color.paste('white', (0, 0, *size), white)
-    else:
-        with Image.open(path) as source:
-            color.alpha_composite(source.convert('RGBA').resize(size, Image.Resampling.LANCZOS))
-    draw = ImageDraw.Draw(color)
-    w, h = size
-    stroke = max(1, round(min(size) * 5 / 86))
-    if Path(path).stem.startswith('Bomber'):
-        # Buzzard call-ins have a dotted frame.
-        for i in range(9):
-            x, y = round(i * (w - stroke) / 8), round(i * (h - stroke) / 8)
-            for left, top in ((0, y), (w-stroke, y), (x, 0), (x, h-stroke)):
-                color.paste(border, (left, top, left+stroke, top+stroke))
-    else:
-        draw.rectangle((0, 0, w-1, h-1), outline=border, width=stroke)
-    gray = color.convert('L').point(lambda v: 26 + v * .50).convert('RGBA')
+def hud_layers(root, generation, ready, disabled, size):
+    def load(path):
+        with Image.open(root / path) as source:
+            return source.convert('RGBA').resize(size, Image.Resampling.LANCZOS)
+
+    color = load(ready)
+    # Offline catalogs from earlier versions have only transparent artwork.
+    gray = load(disabled) if disabled else color.convert('LA').convert('RGBA')
     return color, gray
 
 
 def hud_icon(view, key, size, level=None):
-    path = str(view.root / 'icons' / f'{key}.png')
-    category, mask = view.artwork[key]
-    color, gray = hud_layers(path, view.generation, category, mask, tuple(size))
+    color, gray = hud_layers(view.root, view.generation, *view.artwork[key], tuple(size))
     if level is None:
         return color.copy()
     result = gray.copy()

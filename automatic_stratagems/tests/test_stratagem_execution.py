@@ -37,13 +37,14 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
         live.process = Mock()
         live.arrivals, live.levels = {}, {}
         root = Path(self.enterContext(TemporaryDirectory()))
-        path = root / 'masks' / 'A.png'
-        path.parent.mkdir()
-        source = Image.new('RGBA', (16, 16))
-        source.paste((160, 60, 0, 255), (4, 0, 12, 16))
-        source.save(path)
+        source = Image.new('RGBA', (16, 16), '#803030')
+        source.paste('red', (4, 0, 12, 16))
+        source.save(root / 'ready.png')
+        dim = source.convert('L').convert('RGBA')
+        dim.save(root / 'dim.png')
         self.plugin.upstream_path = root
-        self.coordinator.replace_resources(replace(self.host.refresh_resources(), artwork={'A': ('offensive', 'A.png')}), None)
+        view = replace(self.host.refresh_resources(), artwork={'A': ('ready.png', 'dim.png')})
+        self.coordinator.replace_resources(view, None)
         button = self.rendering_action(self.mod.AutomaticStratagem)
         button.deck_controller = Mock()
         button.deck_controller.get_key_image_size.return_value = (16, 16)
@@ -63,19 +64,10 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
             self.assertEqual(icon, saved.set_media.call_args.kwargs['image'])
             self.assertEqual(icon.size, (16, 16))
             for y in range(icon.height):
-                if 0 < y < 15 and y != rows:
-                    self.assertNotEqual(icon.getpixel((2, y)), icon.getpixel((8, y)))
                 for x in range(icon.width):
-                    r, g, b, a = icon.getpixel((x, y))
-                    self.assertEqual(a, 255)
-                    if rows and y == rows:
-                        self.assertEqual((r, g, b), (255, 255, 255))
-                    elif y < rows:
-                        self.assertGreater(max(r, g, b) - min(r, g, b), 0)
-                    else:
-                        self.assertEqual(r, g)
-                        self.assertEqual(g, b)
-                        self.assertLess(r, 255)
+                    layer = source if y < rows else dim
+                    expected = (255, 255, 255, 255) if rows and y == rows else layer.getpixel((x, y))
+                    self.assertEqual(icon.getpixel((x, y)), expected)
 
         def frame(timers):
             live.update_hud(live.process, dict(layout='none', frame_ms=1000000,
@@ -91,10 +83,7 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
             check_fill(rows)
         frame({})
         ready = button.set_media.call_args.kwargs['image']
-        border, panel, art = (ready.getpixel((x, 8)) for x in (0, 2, 8))
-        self.assertEqual(len({border, panel, art}), 3)
-        for r, g, b, _ in (border, panel):
-            self.assertGreater(r, max(g, b))
+        self.assertEqual(ready, source)
         self.host.refresh_resources.assert_called_once()
         self.assertEqual(live.levels, {})
 
