@@ -41,13 +41,17 @@ def hud_layers(root, generation, ready, disabled, size):
     return color, gray
 
 
-def hud_icon(view, key, size, level=None):
+def hud_icon(view, key, size, level=None, count=None):
     color, gray = hud_layers(view.root, view.generation, *view.artwork[key], tuple(size))
-    if level is None:
-        return color.copy()
-    result = gray.copy()
-    edge = min(result.height - 1, round(result.height * level / 100))
+    result = (color if level is None else gray).copy()
+    edge = min(result.height - 1, round(result.height * (level or 0) / 100))
     if edge:
         result.paste(color.crop((0, 0, result.width, edge)), (0, 0))
         result.paste('white', (0, edge, result.width, edge + 1))
+    if count:
+        draw = ImageDraw.Draw(result)
+        side = round(min(size) * .29)
+        draw.rectangle((0, 0, side - 1, side - 1), fill='black')
+        draw.text((side / 2, side / 2), str(count), anchor='mm', fill='white',
+                  font=ImageFont.load_default(size=max(1, round(side * .85))))
     return result

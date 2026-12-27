@@ -275,6 +275,31 @@ class ScanCoordinator:
             self.show_action_error(action)
         return None
 
+    def observe_mission(self, page, ids):
+        """Yield to input. The session lock protects additions to vacant slots."""
+        view = self.resources
+        if not self.enabled or view is None or self.operation_lock.locked():
+            return False
+        groups = {}
+        for action in self._attached_actions():
+            if (isinstance(action, AutomaticStratagem) and action.page is page
+                    and action.get_is_present()):
+                groups.setdefault(self.context(action), []).append(action)
+        ids = tuple(ids)
+        changed = False
+        for context, actions in groups.items():
+            if any(getattr(action, '_pressed', None) for action in actions):
+                continue
+            filters = {a.slot(): a.color_filter() for a in actions}
+            if None in filters or len(filters) != len(actions):
+                continue
+            session = self.session_for(context)
+            if session.observe_mission(filters, ids, view.stratagems, view.colors):
+                self.persist_context(context, session)
+                self.redraw(context)
+                changed = True
+        return changed
+
     def dispatch(self, key, view, guard, page=None):
         if not self.operation_lock.acquire(blocking=False):
             return False
@@ -642,18 +667,18 @@ class AutomaticStratagem(ScanActionBase):
         return (not self.has_custom_user_asset() and self.has_image_control()
                 and all(self.has_label_controls()))
 
-    def assignment_icon(self, key, stale, level):
+    def assignment_icon(self, key, stale, level, count):
         view = self.coordinator.resources
         path = str(Path(view.root) / 'icons' / (key + '.png'))
         if view.artwork is not None:
             size = self.deck_controller.get_key_image_size() or (72, 72)
-            icon = hud_icon(view, key, size, level)
+            icon = hud_icon(view, key, size, level, count)
             self.set_media(image=badge(icon) if stale else icon, size=1.0)
         elif stale:
             self.set_media(image=badged_icon(path, view.generation).copy())
         else:
             self.set_media(media_path=path)
-        self._level = level
+        self._level = level, count
 
     def arrival_label(self, key, arrival):
         view = self.coordinator.resources
@@ -681,14 +706,15 @@ class AutomaticStratagem(ScanActionBase):
         active = live is not None and live.page is self.page
         arrival = live.arrivals.get(key) if active else None
         level = live.levels.get(key) if active else None
+        count = (live.charges or {}).get(key) if active else None
         if arrival is not None:
             level = 0
         shown = snapshot.revision, slot, key
         loading = self.coordinator.loading(self)
         if self.displayed == shown and getattr(self, '_displayed_loading', None) == loading:
             if (key and not loading and self.coordinator.resources is not None
-                    and getattr(self, "_level", None) != level):
-                self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level)
+                    and getattr(self, "_level", None) != (level, count)):
+                self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level, count)
             if (key and not loading and self.coordinator.resources is not None
                     and getattr(self, '_arrival', None) != arrival):
                 self.arrival_label(key, arrival)
@@ -703,7 +729,7 @@ class AutomaticStratagem(ScanActionBase):
                          'AUTO', slot_label, 'See setup', center_size=28)
         elif key:
             view = self.coordinator.resources
-            self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level)
+            self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level, count)
             for position in ('top', 'bottom'):
                 label = view.locale.get(f'actions.{key}.labels.{position}', '') if view.show_labels else ''
                 getattr(self, f'set_{position}_label')(label)

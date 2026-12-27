@@ -572,6 +572,41 @@ class ActionSlotCapacityTests(ActionTestHarness, unittest.TestCase):
         scanner.get_settings.return_value = {'capture_backend': 'gamescope'}
         return session, scanner
 
+    def test_live_mission_additions_only_fill_visible_compatible_vacancies(self):
+        self.temporary_setup()
+        self.plugin.stratagems.update(BomberNuke=['UP'], BomberRearm=['DOWN'], Hellbomb=['LEFT'])
+        self.colors.update(A='blue', BomberNuke='red', BomberRearm='red', Hellbomb='yellow')
+        filters = {1: 'any', 2: 'red', 3: 'yellow', 4: 'blue', 5: 'yellow'}
+        actions = []
+        for slot, color in filters.items():
+            action = self.page_automatic_action((0, slot), {'slot': slot, 'color_filter': color})
+            action.on_ready_called = True
+            action.get_is_present = lambda slot=slot: slot != 3
+            self.coordinator.actions.add(action)
+            actions.append(action)
+        session = self.coordinator.session(actions[0])
+        token = session.begin(filters)
+        session.finish(token, {'status': 'matched', 'rows': [{'id': 'BomberNuke'}]},
+                       self.plugin.stratagems, self.colors)
+        self.assertEqual(dict(session.snapshot().assignments),
+                         {1: 'BomberRearm', 2: 'BomberNuke', 3: None, 4: None, 5: None})
+        observe = self.coordinator.observe_mission
+        with self.coordinator.operation_lock:
+            self.assertFalse(observe(self.page, ['Hellbomb']))
+        self.assertTrue(observe(self.page, ['Hellbomb', 'Hellbomb', 'Unknown']))
+        self.assertFalse(observe(self.page, ['Hellbomb']))
+        actions[-1].render.assert_called_once()
+        saved = self.coordinator.store.load(self.coordinator.identity(actions[0]), self.plugin.stratagems)
+        self.assertEqual(dict(saved.snapshot().assignments),
+                         {1: 'BomberRearm', 2: 'BomberNuke', 3: None, 4: None, 5: 'Hellbomb'})
+        session.finish(session.begin(filters), {'status': 'matched', 'mode': 'selection',
+                                                'rows': [{'id': 'A'}]},
+                       self.plugin.stratagems, self.colors)
+        self.assertNotIn('BomberRearm', session.snapshot().assignments.values())
+        self.coordinator.clear(actions[0])
+        self.assertFalse(observe(self.page, ['Hellbomb']))
+        self.assertFalse(any(session.snapshot().assignments.values()))
+
     def test_overflow_fills_present_slots_keeps_hidden_ones_and_fails(self):
         session, scanner = self.slots(True, False)
         self.synchronous_scan(scanner, {'status': 'matched', 'rows': [

@@ -98,6 +98,31 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
         self.host.refresh_resources.assert_called_once()
         self.assertEqual(live.levels, {})
 
+        live.toggle_recording(live.process)
+        live.process.stdin.write.assert_called_once_with(b'start\n')
+        self.assertFalse(live.recording)
+        live.block_until = 0
+        live.process.poll.return_value = None
+        from dataclasses import replace
+        self.coordinator.resources = replace(self.coordinator.resources, mission=frozenset({'A'}))
+        tile = dict(id='A', state='arrows', directions=['DOWN'], charges=2)
+        snapshot = dict(layout='mission', frame_ms=1000000, tiles=[tile], timers={}, recording=True)
+        with patch.object(self.live_module, 'time', return_value=1000), \
+                patch.object(self.coordinator, 'observe_mission') as observe:
+            live.update_hud(live.process, snapshot)
+            observe.assert_called_with(self.page, [])
+            self.assertNotEqual(button.set_media.call_args.kwargs['image'], source)
+            tile['directions'] = ['UP']
+            live.update_hud(live.process, snapshot)
+            observe.assert_called_with(self.page, ['A'])
+        self.assertTrue(live.recording)
+        live.toggle_recording(live.process)
+        live.process.stdin.write.assert_called_with(b'stop\n')
+        frame({})
+        live.update_hud(Mock(), snapshot)
+        self.assertFalse(live.recording)
+        self.assertEqual(button.set_media.call_args.kwargs['image'], source)
+
     def test_preserves_runtime_rejection_and_releases_lock(self):
         self.host.dispatch.return_value = False
         self.assertFalse(self.coordinator.dispatch('A', self.host.refresh_resources(), lambda: True))

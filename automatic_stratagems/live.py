@@ -1,4 +1,4 @@
-"""Observe the current page's bindings without changing what a button executes."""
+"""Track HUD evidence, record selected crops and render live keys."""
 import json
 import os
 import signal
@@ -19,12 +19,28 @@ class LiveHUD(KeyAction):
     process = None
     arrivals = None
     _label = 'Live OFF'
+    recording = False
+    charges = None
 
     def on_ready(self):
+        self.set_top_label('● REC' if self.recording else '', update=False)
         self.set_center_label(self._label)
 
-    def on_key_down(self, data=None):
+    def on_key_short_up(self, data=None):
         GLib.idle_add(self.toggle)
+
+    def on_key_hold_start(self, data=None):
+        GLib.idle_add(self.toggle_recording, self.process)
+
+    def toggle_recording(self, proc):
+        if proc is None or not self.check_page(proc) or self._label == 'Select':
+            self.show_error(duration=2)
+            return
+        try:
+            proc.stdin.write(b'stop\n' if self.recording else b'start\n')
+            proc.stdin.flush()
+        except (OSError, ValueError):
+            self.show_error(duration=2)
 
     def visible(self):
         return (self.get_is_present() and self.deck_controller.active_page is self.page
@@ -42,6 +58,7 @@ class LiveHUD(KeyAction):
             proc = subprocess.Popen(
                 [BINARY, 'watch', '--heartbeat', '--fps', '3', '--backend', 'pipewire',
                  '--exit-on-eof', '--no-refresh',
+                 '--record-dir', plugin.host.root.parent / 'recordings',
                  '--catalog', plugin.host.root],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True,
                 env={**os.environ, 'GOMAXPROCS': '2'})
@@ -51,6 +68,7 @@ class LiveHUD(KeyAction):
             return
         self.process = proc
         self.arrivals = {}
+        self.charges = {}
         self.levels = {}
         self.frame_ms = 0
         self.block_until = 0
@@ -87,6 +105,13 @@ class LiveHUD(KeyAction):
     def update_hud(self, proc, snapshot):
         if not self.check_page(proc):
             return
+        recording = snapshot.get('recording', False)
+        if self.recording != recording:
+            self.recording = recording
+            self.on_ready()
+        if snapshot.get('recording_error'):
+            logger.warning('HUD recording stopped: {}', snapshot['recording_error'])
+            self.show_error(duration=3)
         layout, tiles = snapshot['layout'], snapshot['tiles']
         frame_ms = snapshot['frame_ms']
         states = {t['id']: t['state'] for t in tiles if t.get('id')}
@@ -96,11 +121,21 @@ class LiveHUD(KeyAction):
         if self._label != label:
             self.set_center_label(label)
             self._label = label
+        coordinator = self.plugin_base.scan_coordinator
+        view = coordinator.resources
+        if expanded and view and self.menu_open():
+            ids = [t['id'] for t in tiles if t.get('id') in view.mission
+                   and t['state'] == 'arrows'
+                   and tuple(t.get('directions', ())) == view.stratagems[t['id']]]
+            coordinator.observe_mission(self.page, ids)
+        charges = {t['id']: t['charges'] for t in tiles
+                   if expanded and t.get('id') and t.get('charges')}
         timers = snapshot['timers']
         levels = {key: t['percent'] for key, t in timers.items()}
         arrivals = {key: t.get('remaining_seconds', 0) for key, t in timers.items()
                     if t['state'] == 'inbound'}
-        if levels != self.levels or arrivals != self.arrivals:
+        if levels != self.levels or arrivals != self.arrivals or charges != self.charges:
+            self.charges = charges
             self.levels, self.arrivals = levels, arrivals
             self.redraw()
 
@@ -143,6 +178,8 @@ class LiveHUD(KeyAction):
         if proc is not None:
             self.process = self.plugin_base.live = None
             self._label = 'Live OFF'
+            self.recording = False
+            self.charges = {}
             self.terminate(proc)
             if self.get_is_present():
                 self.on_ready()
@@ -178,7 +215,8 @@ class SavedStratagem(KeyAction):
         active = live is not None and live.page is self.page
         level = live.levels.get(key) if active else None
         arrival = live.arrivals.get(key) if active else None
-        if self._last == (level, arrival):
+        count = (live.charges or {}).get(key) if active else None
+        if self._last == (level, arrival, count):
             return
         size = self.deck_controller.get_key_image_size() or (72, 72)
         for pos in ('top', 'center', 'bottom'):
@@ -186,8 +224,8 @@ class SavedStratagem(KeyAction):
             if pos == 'center' and arrival:
                 text = f'IN {arrival}s'
             getattr(self, f'set_{pos}_label')(text, update=False)
-        self.set_media(image=hud_icon(view, key, size, level), size=1.0)
-        self._last = level, arrival
+        self.set_media(image=hud_icon(view, key, size, level, count), size=1.0)
+        self._last = level, arrival, count
 
     def on_key_down(self, data=None):
         key = self.get_settings().get('stratagem')

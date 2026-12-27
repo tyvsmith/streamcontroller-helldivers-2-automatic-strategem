@@ -28,7 +28,19 @@ Opening the menu leaves ready buttons unchanged. An inbound delivery shows a gra
 
 During cooldown the whole key starts gray. A one-pixel white line moves down the key, restoring the icon, background and border in the stratagem’s category color. Both saved and automatic buttons use the catalog artwork. The Go catalog provides framed color and gray PNGs. StreamController scales them to the key and combines them at the reported percentage. Older offline catalogs fall back to the transparent icon. The normal artwork returns when the timer ends. The countdown continues when you close the menu. The Go watcher owns the timers. StreamController renders each JSON snapshot. The watcher uses the visible minutes and seconds, estimating total duration from the fill line when available. Without a line or a previous duration, the first reading starts at zero fill. If digits are unreadable, the watcher can estimate from a learned duration or successive fill positions. Only English cooldown text starts tracking, even when the digits are unreadable. Leaving the page clears timers. With only one fill measurement and no known duration, the icon holds its last fill until more evidence arrives. Visible arrows clear the estimate.
 
-With Hold Modifier off, pressing an assigned button skips the opening tap when the watcher recently read arrows on this page. Tracking means the watcher sees the HUD but cannot confirm the menu is open. Wait for Live ON before pressing. A fast open or close can race the next frame. Watching alone never changes assignments or sends keys.
+With Hold Modifier off, pressing an assigned button skips the opening tap when the watcher recently read arrows on this page. Tracking means the watcher sees the HUD but cannot confirm the menu is open. Wait for Live ON before pressing. A fast open or close can race the next frame. Live HUD never sends keys by itself.
+
+A scan with a callable Eagle or Buzzard attack adds its Rearm shortcut if a compatible slot is free. Live HUD can fill empty slots with mission actions such as SEAF Artillery and Hellbomb when their visible arrows match the catalog. Reinforce and SOS can take free slots before a later objective appears. Live HUD preserves occupied slots. These shortcuts stay assigned after the HUD closes or the objective disappears. Hold an automatic stratagem key to replace the group with a fresh scan each mission. Clearing a group suspends additions until you scan again. Eagle Rearm uses yellow slots and Buzzard Rearm uses red slots. Both fit unrestricted slots.
+
+A number at the upper left shows a visible charge or reinforcement count at 1080p or higher. The number disappears when the menu closes. An absent number gives no information about shared supplies or availability.
+
+### Record HUD examples
+
+Select the **game window** when starting Live HUD. After sharing starts, hold the Live HUD key until **REC** appears. Hold again to stop recording and keep tracking. A tap stops both. Recording starts off every time.
+
+Each session saves two PNG crops per frame and a `frames.jsonl` log in the plugin’s data folder under `net_ty_helldivers_2_companion/recordings/`. The upper left includes the stratagem list and the upper right includes the mission clock. Anything visible there can be saved, including other apps if you share a monitor. Files stay local until you delete or share them.
+
+Capture short examples before, during and after a change. Open the menu for a few seconds at each stage. Recording stops at 512 MiB or 10 minutes per session, whichever comes first. A busy 4K scene can hit the size limit in about two minutes.
 
 To export a fixed page, run `python scan.py --capture hud.jpg --output page.json` from the built plugin. Import the JSON into StreamController.
 

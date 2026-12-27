@@ -136,6 +136,7 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.host.refresh_resources = host.refresh_resources
         self.coordinator.replace_resources(host.refresh_resources(), None)
         self.plugin.stratagems = self.coordinator.resources.stratagems
+        self.assertIn('AmmoRack', self.coordinator.resources.mission)
         colors = {'EagleAirSupport': 'red', 'MachineGunSentry': 'green',
                   'Railgun': 'blue', 'ReinforcementBeacon': 'yellow'}
         self.assertEqual({key: self.coordinator.resources.colors.get(key) for key in colors}, colors)
@@ -155,7 +156,8 @@ class ReplayLifecycleTests(ActionTestHarness, unittest.TestCase):
             dict(deck=self.deck.serial_number(), page=generated, group='default'),
             self.plugin.stratagems)
         self.assertEqual([row['id'] for row in saved.latest_report()['rows']], expected)
-        self.assertEqual([key for key in saved.snapshot().assignments.values() if key], expected)
+        self.assertEqual([key for key in saved.snapshot().assignments.values() if key],
+                         [*expected, 'EagleRearm'])
         self.assert_source_preserved(before)
         self.assertEqual(json.loads(self.source.read_text()), {'keys': {}})
 

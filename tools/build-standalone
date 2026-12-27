@@ -20,9 +20,9 @@ probe="$stage/probe"
 mkdir -p "$probe/masks"
 cp automatic_stratagems/assets/icons/auto-{red,blue}.png "$probe/masks/"
 echo '{"schema_version":1,"stratagems":[{"id":"sample"}]}' > "$probe/catalog.json"
-if ! "$stage/hd2-stratagem-util" watch --no-refresh --catalog "$probe" "$probe/masks/auto-red.png" |
-        grep -q '"timers":'; then
-    echo "Build with a CLI that streams timers" >&2
+if ! "$stage/hd2-stratagem-util" watch --record-dir "$probe/records" --no-refresh --catalog "$probe" "$probe/masks/auto-red.png" </dev/null |
+        grep -q '"recording":false'; then
+    echo "Build with a CLI with opt-in HUD recording" >&2
     exit 1
 fi
 rm -r "$probe"

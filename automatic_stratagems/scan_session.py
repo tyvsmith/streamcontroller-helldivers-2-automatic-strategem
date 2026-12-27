@@ -11,6 +11,22 @@ from typing import Mapping
 SLOT_COLORS = ('any', 'red', 'blue', 'green', 'yellow')
 
 
+def _rearm_ids(ids):
+    return [family + 'Rearm' for family in ('Eagle', 'Bomber')
+            if any(key and key.startswith(family) and key != family + 'Rearm' for key in ids)]
+
+
+def _fill_empty(assignments, filters, pending, colors, blocked=()):
+    # Reserve constrained slots before unrestricted ones, in numeric order.
+    for slot in sorted(filters, key=lambda slot: (filters[slot] == 'any', slot)):
+        if assignments.get(slot) is not None or slot in blocked:
+            continue
+        key = next((key for key in pending if filters[slot] in ('any', colors.get(key))), None)
+        if key is not None:
+            assignments[slot] = key
+            pending.remove(key)
+
+
 @dataclass(frozen=True)
 class ScanSnapshot:
     assignments: Mapping[int, str | None]
@@ -254,6 +270,7 @@ class ScanSession:
             def accepts(slot, key):
                 return self._filters[slot] == 'any' or self._filters[slot] == colors.get(key)
 
+            rearm = [key for key in _rearm_ids(recognized) if key in catalog]
             # Kept slots sit outside the scan: unchanged, but their IDs are placed.
             kept = {slot: key for slot, key in self._snapshot.assignments.items()
                     if slot not in self._scan_slots}
@@ -262,6 +279,10 @@ class ScanSession:
             assignments = {slot: (key if not self._snapshot.replacing
                                    and key in catalog and accepts(slot, key) else None)
                            for slot, key in previous.items()}
+            if report.get('mode') == 'selection' and status == 'matched' and recognized:
+                for slot, key in assignments.items():
+                    if key in ('EagleRearm', 'BomberRearm') and key not in recognized and key not in rearm:
+                        assignments[slot] = None
             surviving = {key for key in (*assignments.values(), *kept.values())
                          if key is not None}
             unconfirmed = {slot for slot, key in assignments.items()
@@ -269,14 +290,8 @@ class ScanSession:
             unconfirmed_since = {slot: self._unconfirmed_since.get(slot, token)
                                  for slot in unconfirmed}
             pending = [key for key in detected if key is not None and key not in surviving]
-            # Reserve constrained slots before unrestricted ones; keep numeric order.
-            vacancies = sorted((slot for slot, key in assignments.items() if key is None),
-                               key=lambda slot: (self._filters[slot] == 'any', slot))
-            for slot in vacancies:
-                key = next((key for key in pending if accepts(slot, key)), None)
-                if key is not None:
-                    assignments[slot] = key
-                    pending.remove(key)
+            filters = {slot: self._filters[slot] for slot in assignments}
+            _fill_empty(assignments, filters, pending, colors)
             # Give every new item a same-color opportunity before cross-color eviction.
             for same_color in (True, False):
                 for key in pending[:]:
@@ -298,6 +313,13 @@ class ScanSession:
                          if key is None and self._filters[slot] == 'any']
             rebuilding = self._snapshot.replacing or not any(previous.values())
             unknown_slots = set(available[:unknown]) if rebuilding else set()
+            # Rearms are optional shortcuts. Never displace an observed tile for one.
+            for slot in list(unconfirmed):
+                if assignments[slot] in rearm:
+                    unconfirmed.remove(slot)
+                    del unconfirmed_since[slot]
+            extras = [key for key in rearm if key not in assignments.values() and key not in kept.values()]
+            _fill_empty(assignments, filters, extras, colors, unknown_slots)
             # Recognized IDs left without an accepting slot did not fit; what fit stays.
             overflow = len(pending)
             if overflow:
@@ -323,6 +345,29 @@ class ScanSession:
                 status=result, message=message,
                 recognized=len(recognized), unknown=unknown, overflow=overflow,
                 last_scan_at=datetime.now(timezone.utc).isoformat())
+            return True
+
+    def observe_mission(self, filters, ids, catalog, colors):
+        """Add live shortcuts without changing the last scan or moving any binding."""
+        with self._lock:
+            if self._active is not None:
+                return False
+            snapshot = self._snapshot
+            if snapshot.status == 'idle' or snapshot.last_scan_at is None:
+                return False
+            assignments = dict(snapshot.assignments)
+            confirmed = [assignments.get(slot) for slot in filters
+                         if slot not in snapshot.unconfirmed_slots]
+            pending = [key for key in dict.fromkeys([*ids, *_rearm_ids(confirmed)])
+                       if key in catalog and key not in assignments.values()]
+            if not pending:
+                return False
+            _fill_empty(assignments, filters, pending, colors, snapshot.unknown_slots)
+            if assignments == snapshot.assignments:
+                return False
+            self._filters.update({slot: color for slot, color in filters.items()
+                                  if assignments.get(slot) != snapshot.assignments.get(slot)})
+            self._publish(assignments=MappingProxyType(assignments))
             return True
 
     def _finish_failure(self, error: str):

@@ -59,7 +59,9 @@ class CompanionHost:
                       for key, item in items.items()}
             self.view = ResourceView(generation, self.root, MappingProxyType(codes),
                                      MappingProxyType(names), labels,
-                                     MappingProxyType(colors), MappingProxyType(artwork))
+                                     MappingProxyType(colors), MappingProxyType(artwork),
+                                     frozenset(k for k, item in items.items()
+                                               if item.get('category') in ('mission', 'special')))
             return self.view
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             raise FeatureUnavailable(f'Check Scanner setup: {error}') from error

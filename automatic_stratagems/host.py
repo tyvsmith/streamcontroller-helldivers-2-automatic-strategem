@@ -34,6 +34,7 @@ class ResourceView:
     show_labels: bool
     colors: Mapping[str, str]
     artwork: Mapping[str, tuple[str, str]] | None = None
+    mission: frozenset[str] = frozenset()
 
 
 class FeatureUnavailable(RuntimeError):
