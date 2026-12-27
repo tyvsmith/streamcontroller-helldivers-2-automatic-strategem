@@ -31,9 +31,11 @@ class Cooldowns:
                 if tile['state'] == 'inbound':
                     seconds = tile.get('remaining_seconds')
                     if seconds:
-                        self.inbound[key] = now + seconds
-                    else:
-                        self.inbound.setdefault(key, now)
+                        end = now + seconds
+                        self.inbound[key] = end, end + 3
+                    elif key not in self.inbound or now >= self.inbound[key][1]:
+                        # Hold gray through a typical delivery without inventing a count.
+                        self.inbound[key] = now, now + 15
             elif tile['state'] == 'cooldown':
                 progress = tile.get('progress', 0)
                 seconds = tile.get('remaining_seconds', 0)
@@ -77,6 +79,8 @@ class Cooldowns:
         if timer and timer.seconds:
             return
         start, initial, previous = self.samples.get(key, (now, progress, progress))
+        if previous - .05 <= progress < previous:
+            return
         if not initial or progress < previous or now - start > 60:
             start, initial = now, progress
             if progress < previous:
@@ -90,8 +94,8 @@ class Cooldowns:
 
     def arrivals(self, now):
         # Bridge the gap between delivery and the first cooldown frame.
-        return {key: max(0, ceil(end - now)) for key, end in self.inbound.items()
-                if now < end + 3}
+        return {key: max(0, ceil(end - now)) for key, (end, expiry) in self.inbound.items()
+                if now < expiry}
 
     def levels(self, now):
         # A lone fill measurement cannot establish a deadline.

@@ -17,9 +17,10 @@ from .go_cli import BINARY
 class LiveHUD(KeyAction):
     process = None
     arrivals = None
+    _label = 'Live OFF'
 
     def on_ready(self):
-        self.set_center_label('Live OFF' if self.process is None else 'Live ON')
+        self.set_center_label(self._label)
 
     def on_key_down(self, data=None):
         GLib.idle_add(self.toggle)
@@ -55,8 +56,8 @@ class LiveHUD(KeyAction):
         self.frame_ms = 0
         self.block_until = 0
         plugin.live = self
-        self._label = None
-        self.set_center_label('Select')
+        self._label = 'Select'
+        self.on_ready()
         Thread(target=self.read, args=(proc,), daemon=True).start()
         GLib.timeout_add(500, self.check_page, proc)
 
@@ -108,7 +109,7 @@ class LiveHUD(KeyAction):
         expanded = layout == 'mission' and 'arrows' in states.values()
         self.frame_ms = frame_ms if expanded else 0
         label = 'Live ON' if expanded else 'Tracking' if layout == 'mission' else 'No HUD'
-        if getattr(self, '_label', None) != label:
+        if self._label != label:
             self.set_center_label(label)
             self._label = label
         self.refresh_buttons()
@@ -147,6 +148,7 @@ class LiveHUD(KeyAction):
         proc = self.process
         if proc is not None:
             self.process = self.plugin_base.live = None
+            self._label = 'Live OFF'
             self.terminate(proc)
             if self.get_is_present():
                 self.on_ready()
