@@ -56,6 +56,8 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
             icon = button.set_media.call_args.kwargs['image']
             self.assertEqual(icon.size, (8, 8))
             for y in range(icon.height):
+                if not rows or y != rows:
+                    self.assertNotEqual(icon.getpixel((0, y)), icon.getpixel((4, y)))
                 for x in range(icon.width):
                     r, g, b, a = icon.getpixel((x, y))
                     self.assertEqual(a, 255)
