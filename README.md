@@ -4,7 +4,7 @@ Standalone StreamController plugin for Linux. The companion captures a Gamescope
 
 ## Install
 
-1. Run `tools/build-standalone` with the Go repo next to this checkout, or set `HD2_CLI` to an existing Linux executable.
+1. Run `tools/build-standalone` with the Go repo next to this checkout, or set `HD2_CLI` to an existing Linux executable. Keep its matching `NOTICE` and `THIRD_PARTY_NOTICES.txt` beside it or point `HD2_GO_SOURCE` at their directory.
 2. Quit StreamController. Back up the existing companion outside the plugins directory. Copy `dist/net_ty_helldivers_2_companion` into StreamController’s data/plugins folder.
 3. Restart StreamController. Open **HELLDIVERS 2 Companion** settings and check **Scanner setup**. Use **Refresh catalog** after a game update.
 
@@ -22,9 +22,9 @@ Use a centered, full game frame with the loadout or expanded mission HUD open. O
 
 ### Live HUD (experimental)
 
-Add **Live HUD** beside assigned **Automatic Stratagem** buttons. Tap it and select the game window in the desktop sharing dialog. The bundled Go watcher uses PipeWire and GStreamer inside the Flatpak. Tap again or leave the page to stop.
+Add **Live HUD** beside assigned **Automatic Stratagem** buttons. Tap it and select the game window in the desktop sharing dialog. The bundled Go watcher uses PipeWire and GStreamer inside the Flatpak. Tap again or leave the page to stop. The deck screensaver also stops tracking. Tap Live HUD again after waking the deck.
 
-Opening the menu leaves ready buttons unchanged. An inbound delivery shows a gray icon with a countdown such as **IN 9s**. The separate cooldown starts when the watcher sees the recharge notification. Both English timers can appear with the menu closed.
+Opening the menu leaves ready buttons unchanged. An inbound delivery shows a gray icon with a countdown such as **IN 9s**. The separate cooldown starts when the watcher sees the recharge notification. Both English timers can appear with the menu closed at 1080p or higher. If the inbound digits are unreadable, the key stays gray without a count for up to 15 seconds.
 
 During cooldown the whole key starts gray. A one-pixel white line moves down the key, restoring the icon’s color over a teal background. The normal artwork returns when the timer ends. The countdown continues when you close the menu. The watcher uses the visible minutes and seconds, estimating total duration from the fill line when available. Without a line or a previous duration, the first reading starts at zero fill. If digits are unreadable, the watcher can estimate from a learned duration or successive fill positions. Only English cooldown text starts tracking, even when the digits are unreadable. Leaving the page clears timers. With only one fill measurement and no known duration, the icon holds its last fill until more evidence arrives. Visible arrows clear the estimate.
 
