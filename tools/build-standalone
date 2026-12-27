@@ -8,19 +8,18 @@ mkdir -p "$root/dist"
 stage=$(mktemp -d "$root/dist/build.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 if [[ -n ${HD2_CLI:-} ]]; then
+    notices=${HD2_GO_SOURCE:-$(dirname "$HD2_CLI")}
     install -m755 "$HD2_CLI" "$stage/hd2-stratagem-util"
 else
-    (cd "${HD2_GO_SOURCE:-../hd2-stratagem-util}" && CGO_ENABLED=0 go build -o "$stage/hd2-stratagem-util" .)
+    notices=${HD2_GO_SOURCE:-../hd2-stratagem-util}
+    (cd "$notices" && CGO_ENABLED=0 go build -o "$stage/hd2-stratagem-util" .)
 fi
 "$stage/hd2-stratagem-util" version
 "$stage/hd2-stratagem-util" watch --heartbeat --exit-on-eof --help >/dev/null 2>&1 || {
     echo "Build with a CLI that supports watch --heartbeat --exit-on-eof" >&2
     exit 1
 }
-notices=${HD2_GO_SOURCE:-../hd2-stratagem-util}
-if [[ -f $notices/THIRD_PARTY_NOTICES.txt ]]; then
-    cp "$notices"/{NOTICE,THIRD_PARTY_NOTICES.txt} "$stage/"
-fi
+cp "$notices"/{NOTICE,THIRD_PARTY_NOTICES.txt} "$stage/"
 cp -r LICENSE README.md main.py core.py scan.py __init__.py manifest.json locales store starter.scpage "$stage"
 mkdir "$stage/plugin_adapters"
 cp plugin_adapters/{__init__,companion}.py "$stage/plugin_adapters"
