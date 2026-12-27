@@ -106,6 +106,11 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
             for key in (button, saved):
                 self.assertEqual(key.set_center_label.call_args.args[0], label)
                 self.assertEqual(key.set_media.call_args.kwargs['image'], dim if label else source)
+            self.host.dispatch.reset_mock()
+            saved.on_key_down()
+            button.on_key_down()
+            button.on_key_short_up()
+            self.assertEqual(self.host.dispatch.call_count, 2)
 
         live.toggle_recording(live.process)
         live.process.stdin.write.assert_called_once_with(b'start\n')
@@ -115,15 +120,28 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
         from dataclasses import replace
         self.coordinator.resources = replace(self.coordinator.resources, mission=frozenset({'A'}))
         tile = dict(id='A', state='arrows', directions=['DOWN'], charges=2)
-        snapshot = dict(layout='mission', frame_ms=1000000, tiles=[tile], timers={}, recording=True)
+        self.host.root = root
+        recording = state / 'recordings' / '20261227T211030Z-123'
+        recording.mkdir(parents=True)
+        live.group_ids = {}
+        snapshot = dict(layout='mission', frame_ms=1000000, tiles=[tile], timers={}, recording=True,
+                        recording_session=recording.name)
         with patch.object(self.live_module, 'time', return_value=1000), \
                 patch.object(self.coordinator, 'observe_mission') as observe:
             live.update_hud(live.process, snapshot)
             observe.assert_called_with(self.page, [])
+            self.assertEqual(json.loads((recording / 'assignments.jsonl').read_text())['slots'], [[1, 1, 'A']])
             self.assertNotEqual(button.set_media.call_args.kwargs['image'], source)
             tile['directions'] = ['UP']
             live.update_hud(live.process, snapshot)
             observe.assert_called_with(self.page, ['A'])
+            with patch.object(self.coordinator, 'reset_mission', return_value=True) as reset:
+                loadout = dict(snapshot, layout='loadout', tiles=[])
+                live.update_hud(live.process, loadout)
+                reset.assert_not_called()
+                for _ in range(2):
+                    live.update_hud(live.process, dict(loadout, loadout_confirmed=True))
+                reset.assert_called_once_with(self.page)
         self.assertTrue(live.recording)
         live.toggle_recording(live.process)
         live.process.stdin.write.assert_called_with(b'stop\n')

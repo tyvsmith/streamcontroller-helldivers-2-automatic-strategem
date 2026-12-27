@@ -68,6 +68,7 @@ class ScanSession:
         self._last_report = None
         self._transient = None
         self._scan_slots = frozenset()
+        self._selection_ids = frozenset()
         self._snapshot = ScanSnapshot(MappingProxyType({}))
 
     def snapshot(self) -> ScanSnapshot:
@@ -134,6 +135,7 @@ class ScanSession:
                 message = 'Restored assignments; previous scan interrupted' if status == 'partial' else 'No scan yet'
             if unknown and status == 'ready':
                 status = 'partial'
+            self._selection_ids = frozenset()
             self._last_report = deepcopy(data.get('last_report'))
             self._serial = data['scan_number']
             self._active = None
@@ -291,10 +293,12 @@ class ScanSession:
                     if slot not in self._scan_slots}
             previous = {slot: key for slot, key in self._snapshot.assignments.items()
                         if slot in self._scan_slots}
-            assignments = {slot: (key if not self._snapshot.replacing
-                                   and key in catalog and accepts(slot, key) else None)
+            selection = report.get('mode') == 'selection'
+            # A missed row in a replacement scan must not remove Reinforce.
+            assignments = {slot: key if key in catalog and accepts(slot, key)
+                           and (not self._snapshot.replacing or key == REINFORCE) else None
                            for slot, key in previous.items()}
-            if report.get('mode') == 'selection' and status == 'matched' and recognized:
+            if selection and status == 'matched' and recognized:
                 for slot, key in assignments.items():
                     if (key in mission or key in REARMS) and key not in recognized and key not in rearm:
                         assignments[slot] = None
@@ -352,6 +356,8 @@ class ScanSession:
             kept_unknown = self._snapshot.unknown_slots.intersection(kept)
             kept_unconfirmed = self._snapshot.unconfirmed_slots.intersection(kept)
 
+            # A delayed live loadout confirmation must not remove the new scan's own rows.
+            self._selection_ids = frozenset(recognized) if selection else frozenset()
             self._active = None
             self._unconfirmed_since = {
                 **{slot: age for slot, age in self._unconfirmed_since.items()
@@ -371,7 +377,7 @@ class ScanSession:
         with self._lock:
             snapshot = self._snapshot
             removed = {slot for slot, key in snapshot.assignments.items()
-                       if key in mission and key not in REARMS}
+                       if key in mission and key not in REARMS and key not in self._selection_ids}
             if self._active is not None or not removed:
                 return False
             assignments = dict(snapshot.assignments)
@@ -387,6 +393,7 @@ class ScanSession:
         with self._lock:
             if self._active is not None:
                 return False
+            self._selection_ids = frozenset()
             snapshot = self._snapshot
             if snapshot.status == 'idle' or snapshot.last_scan_at is None:
                 return False
@@ -433,6 +440,7 @@ class ScanSession:
             self._active = None
             self._transient = None
             self._last_report = None
+            self._selection_ids = frozenset()
             self._unconfirmed_since = {}
             self._publish(
                 assignments=MappingProxyType(dict.fromkeys(self._snapshot.assignments)),

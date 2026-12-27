@@ -598,6 +598,7 @@ class ActionSlotCapacityTests(ActionTestHarness, unittest.TestCase):
         observe = self.coordinator.observe_mission
         with self.coordinator.operation_lock:
             self.assertFalse(observe(self.page, ['Hellbomb']))
+            self.assertFalse(self.coordinator.reset_mission(self.page))
         self.assertTrue(observe(self.page, ['Hellbomb', 'Hellbomb', 'Unknown']))
         self.assertFalse(observe(self.page, ['Hellbomb']))
         actions[-1].render.assert_called_once()
@@ -610,18 +611,25 @@ class ActionSlotCapacityTests(ActionTestHarness, unittest.TestCase):
                          {1: 'BomberRearm', 2: 'BomberNuke', 3: None, 4: None, 5: None})
         self.assertTrue(observe(self.page, ['SOSBeacon', 'Hellbomb', 'AmmoRack', 'ReinforcementBeacon']))
         self.assertEqual(session.snapshot().assignments[5], 'ReinforcementBeacon')
-        # With no other visible yellow slot, a missed Reinforce must survive an incremental scan.
+        # Neither a normal nor a replacing mission scan can give Reinforce's slot to Hellbomb.
         visible = {k: v for k, v in filters.items() if k != 3}
-        session.finish(session.begin(visible), {'status': 'matched', 'mode': 'mission',
-                                                'rows': [{'id': 'BomberNuke'}, {'id': 'Hellbomb'},
-                                                         {'id': 'BomberRearm'}]},
-                       self.plugin.stratagems, self.colors, mission)
-        self.assertEqual(session.snapshot().assignments[5], 'ReinforcementBeacon')
-        session.finish(session.begin(filters), {'status': 'matched', 'mode': 'selection',
-                                                'rows': [{'id': 'A'}]},
+        for replacing in (False, True):
+            token = session.begin(visible, replace=replacing)
+            session.finish(token, {'status': 'matched', 'mode': 'mission',
+                                   'rows': [{'id': 'BomberNuke'}, {'id': 'Hellbomb'},
+                                            {'id': 'BomberRearm'}]},
+                           self.plugin.stratagems, self.colors, mission)
+            self.assertEqual(session.snapshot().assignments[5], 'ReinforcementBeacon')
+        session.finish(session.begin(visible), {'status': 'matched', 'mode': 'selection',
+                                                 'rows': [{'id': 'A'}, {'id': 'AmmoRack'}]},
                        self.plugin.stratagems, self.colors, mission)
         self.assertNotIn('ReinforcementBeacon', session.snapshot().assignments.values())
         self.assertNotIn('BomberRearm', session.snapshot().assignments.values())
+        self.assertTrue(reset(self.page))
+        self.assertEqual(session.snapshot().assignments[5], 'AmmoRack')
+        self.assertFalse(observe(self.page, ['AmmoRack']))
+        self.assertTrue(reset(self.page))
+        self.assertIsNone(session.snapshot().assignments[5])
         self.coordinator.clear(actions[0])
         self.assertFalse(observe(self.page, ['Hellbomb']))
         self.assertFalse(any(session.snapshot().assignments.values()))

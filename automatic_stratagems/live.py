@@ -25,6 +25,7 @@ class LiveHUD(KeyAction):
     restrictions = None
     in_mission = False
     last_record = None
+    group_ids = None
 
     def warning(self, key):
         restrictions = self.restrictions or {}
@@ -82,6 +83,7 @@ class LiveHUD(KeyAction):
         self.restrictions = {}
         self.in_mission = False
         self.last_record = None
+        self.group_ids = {}
         self.arrivals = {}
         self.charges = {}
         self.levels = {}
@@ -181,7 +183,9 @@ class LiveHUD(KeyAction):
                 continue
             shown = action.displayed
             if shown and isinstance(shown[0], int) and shown[1]:
-                slots.append((shown[1], shown[2] or ''))
+                group = coordinator.context(action)[2]
+                number = self.group_ids.setdefault(group, len(self.group_ids) + 1)
+                slots.append((number, shown[1], shown[2] or ''))
         slots.sort()
         if self.last_record == (name, slots):
             return
