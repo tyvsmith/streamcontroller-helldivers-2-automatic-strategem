@@ -35,18 +35,24 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
         live = self.plugin.live = self.rendering_action(self.live_module.LiveHUD)
         live.visible = lambda: True
         live.process = Mock()
-        live.arrivals, live.levels, live.sequence = {}, {}, None
+        live.arrivals, live.levels = {}, {}
         root = Path(self.enterContext(TemporaryDirectory()))
-        path = root / 'icons' / 'A.png'
+        path = root / 'masks' / 'A.png'
         path.parent.mkdir()
         source = Image.new('RGBA', (16, 16))
-        source.paste('red', (4, 0, 12, 16))
+        source.paste((160, 60, 0, 255), (4, 0, 12, 16))
         source.save(path)
         self.plugin.upstream_path = root
-        self.coordinator.replace_resources(replace(self.host.refresh_resources(), categories={'A': 'offensive'}), None)
+        self.coordinator.replace_resources(replace(self.host.refresh_resources(), artwork={'A': ('offensive', 'A.png')}), None)
         button = self.rendering_action(self.mod.AutomaticStratagem)
         button.deck_controller = Mock()
-        button.deck_controller.get_key_image_size.return_value = (8, 8)
+        button.deck_controller.get_key_image_size.return_value = (16, 16)
+        self.plugin.saved_actions = set()
+        self.plugin.host = self.host
+        self.host.refresh_resources = Mock(return_value=self.coordinator.resources)
+        saved = self.rendering_action(self.live_module.SavedStratagem, {'stratagem': 'A'})
+        saved.deck_controller = button.deck_controller
+        saved.on_ready()
         self.coordinator.actions.add(button)
         session = self.coordinator.session(button)
         session.finish(session.begin([1]), {'status': 'matched', 'rows': [{'id': 'A'}]},
@@ -54,10 +60,11 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
 
         def check_fill(rows):
             icon = button.set_media.call_args.kwargs['image']
-            self.assertEqual(icon.size, (8, 8))
+            self.assertEqual(icon, saved.set_media.call_args.kwargs['image'])
+            self.assertEqual(icon.size, (16, 16))
             for y in range(icon.height):
-                if 0 < y < 7 and y != rows:
-                    self.assertNotEqual(icon.getpixel((1, y)), icon.getpixel((4, y)))
+                if 0 < y < 15 and y != rows:
+                    self.assertNotEqual(icon.getpixel((2, y)), icon.getpixel((8, y)))
                 for x in range(icon.width):
                     r, g, b, a = icon.getpixel((x, y))
                     self.assertEqual(a, 255)
@@ -78,16 +85,17 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
         button.set_center_label.assert_called_with('IN 9s')
         self.assertEqual(live.frame_ms, 0)
         check_fill(0)
-        for percent, rows in ((25, 2), (75, 6)):
+        for percent, rows in ((25, 4), (75, 12)):
             frame({'A': dict(state='cooldown', percent=percent)})
             button.set_center_label.assert_called_with('')
             check_fill(rows)
         frame({})
         ready = button.set_media.call_args.kwargs['image']
-        red, green, blue, _ = ready.getpixel((0, 7))
-        self.assertGreater(red, max(green, blue))
-        self.assertEqual(ready.getpixel((0, 7)), ready.getpixel((7, 0)))
-        self.assertNotEqual(ready.getpixel((0, 7)), ready.getpixel((1, 6)))
+        border, panel, art = (ready.getpixel((x, 8)) for x in (0, 2, 8))
+        self.assertEqual(len({border, panel, art}), 3)
+        for r, g, b, _ in (border, panel):
+            self.assertGreater(r, max(g, b))
+        self.host.refresh_resources.assert_called_once()
         self.assertEqual(live.levels, {})
 
     def test_preserves_runtime_rejection_and_releases_lock(self):

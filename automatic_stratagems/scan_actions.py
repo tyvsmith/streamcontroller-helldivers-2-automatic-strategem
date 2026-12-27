@@ -655,7 +655,7 @@ class AutomaticStratagem(ScanActionBase):
     def assignment_icon(self, key, stale, level):
         view = self.coordinator.resources
         path = str(Path(view.root) / 'icons' / (key + '.png'))
-        if view.categories is not None:
+        if view.artwork is not None:
             size = self.deck_controller.get_key_image_size() or (72, 72)
             icon = hud_icon(view, key, size, level)
             self.set_media(image=badge(icon) if stale else icon, size=1.0)

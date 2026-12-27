@@ -11,6 +11,8 @@ from loguru import logger
 from src.backend.PluginManager.InputBases import KeyAction
 
 from .go_cli import BINARY
+from .host import FeatureUnavailable
+from .scan_artwork import hud_icon
 
 
 class LiveHUD(KeyAction):
@@ -120,7 +122,7 @@ class LiveHUD(KeyAction):
 
         for action in list(getattr(self.plugin_base, 'saved_actions', ())):
             if action.page is self.page and action.get_is_present():
-                action.on_ready()
+                action.render()
 
     @staticmethod
     def terminate(proc):
@@ -147,3 +149,52 @@ class LiveHUD(KeyAction):
                 self.redraw()
 
     on_disconnect = on_remove = on_removed_from_cache = stop
+
+
+class SavedStratagem(KeyAction):
+    """A button exported by scan.py stores only the catalog ID."""
+
+    def on_ready(self):
+        self.plugin_base.saved_actions.add(self)
+        self._binding = None
+        key = self.get_settings().get('stratagem')
+        try:
+            view = self.plugin_base.host.refresh_resources()
+        except FeatureUnavailable:
+            self.set_center_label('See setup')
+            return
+        if key not in view.stratagems:
+            self.set_center_label('Rescan')
+            return
+        self._binding = view, key
+        self._last = None
+        self.render()
+
+    def render(self):
+        if not self._binding:
+            return
+        view, key = self._binding
+        live = self.plugin_base.live
+        active = live is not None and live.page is self.page
+        level = live.levels.get(key) if active else None
+        arrival = live.arrivals.get(key) if active else None
+        if self._last == (level, arrival):
+            return
+        size = self.deck_controller.get_key_image_size() or (72, 72)
+        for pos in ('top', 'center', 'bottom'):
+            text = view.locale.get(f'actions.{key}.labels.{pos}', '') if view.show_labels else ''
+            if pos == 'center' and arrival:
+                text = f'IN {arrival}s'
+            getattr(self, f'set_{pos}_label')(text, update=False)
+        self.set_media(image=hud_icon(view, key, size, level), size=1.0)
+        self._last = level, arrival
+
+    def on_key_down(self, data=None):
+        key = self.get_settings().get('stratagem')
+        coordinator = self.plugin_base.scan_coordinator
+        if not hasattr(coordinator, "current_resources"):
+            self.show_error(duration=3)
+            return
+        view = coordinator.current_resources(self)
+        if view and not coordinator.dispatch(key, view, self.get_is_present, self.page):
+            self.show_error(duration=3)

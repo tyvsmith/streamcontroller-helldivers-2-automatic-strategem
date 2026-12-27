@@ -1,6 +1,7 @@
 """Provide a stable catalog snapshot and serialize local keyboard input."""
 import json
 import logging
+from pathlib import Path
 from threading import RLock
 from time import sleep
 from types import MappingProxyType
@@ -40,8 +41,10 @@ class CompanionHost:
             items = entries(json.loads(path.read_bytes()))
             if not items:
                 raise ValueError('Empty catalog')
-            names, codes = {}, {}
+            names, codes, artwork = {}, {}, {}
             for key, item in items.items():
+                mask = item['icon'].get('mask') or ''
+                artwork[key] = item.get('category'), Path(mask).name
                 name = item.get('name') or key
                 names[f'actions.{key}.name'] = name
                 words = name.split(maxsplit=2)
@@ -52,7 +55,7 @@ class CompanionHost:
                 codes[key] = tuple(item['directions'])
             self.view = ResourceView(generation, self.root, MappingProxyType(codes),
                                      MappingProxyType(names), labels,
-                                     {key: item.get("category") for key, item in items.items()})
+                                     MappingProxyType(artwork))
             return self.view
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             raise FeatureUnavailable(f'Check Scanner setup: {error}') from error

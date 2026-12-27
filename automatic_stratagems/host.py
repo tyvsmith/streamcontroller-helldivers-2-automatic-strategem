@@ -37,7 +37,7 @@ class ResourceView:
     stratagems: Mapping[str, Sequence[str]]
     locale: Locale
     show_labels: bool
-    categories: Mapping[str, str] | None = None
+    artwork: Mapping[str, tuple[str, str]] | None = None
 
 
 class FeatureUnavailable(RuntimeError):

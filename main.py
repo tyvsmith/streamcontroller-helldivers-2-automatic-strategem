@@ -10,13 +10,11 @@ from src.backend.PluginManager.ActionHolder import ActionHolder
 from src.backend.PluginManager.ActionInputSupport import ActionInputSupport
 from src.backend.DeckManagement.InputIdentifier import Input
 
-from .automatic_stratagems.live import LiveHUD
-from .automatic_stratagems.scan_artwork import hud_icon
+from .automatic_stratagems.live import LiveHUD, SavedStratagem
 from .automatic_stratagems.host import FeatureConfig
 from .automatic_stratagems.integration import create_integration
 from .plugin_adapters.companion import CompanionHost, MODIFIERS
 from src.backend.PluginManager.InputBases import KeyAction
-from .automatic_stratagems.host import FeatureUnavailable
 
 
 class CompanionPlugin(PluginBase):
@@ -101,40 +99,3 @@ class HeroToggle(KeyAction):
         host = self.plugin_base.host
         host.hero = not host.hero
         self.on_ready()
-
-
-class SavedStratagem(KeyAction):
-    """A button exported by scan.py stores only the catalog ID."""
-
-    def on_ready(self):
-        self.plugin_base.saved_actions.add(self)
-        key = self.get_settings().get('stratagem')
-        try:
-            view = self.plugin_base.host.refresh_resources()
-        except FeatureUnavailable:
-            self.set_center_label('See setup')
-            return
-        if key not in view.stratagems:
-            self.set_center_label('Rescan')
-            return
-        live = self.plugin_base.live
-        active = live is not None and live.page is self.page
-        level = live.levels.get(key) if active else None
-        arrival = live.arrivals.get(key) if active else None
-        size = self.deck_controller.get_key_image_size() or (72, 72)
-        self.set_media(image=hud_icon(view, key, size, level), size=1.0)
-        for pos in ('top', 'center', 'bottom'):
-            text = view.locale.get(f'actions.{key}.labels.{pos}', '') if view.show_labels else ''
-            if pos == 'center' and arrival:
-                text = f'IN {arrival}s'
-            getattr(self, f'set_{pos}_label')(text)
-
-    def on_key_down(self, data=None):
-        key = self.get_settings().get('stratagem')
-        coordinator = self.plugin_base.scan_coordinator
-        if not hasattr(coordinator, "current_resources"):
-            self.show_error(duration=3)
-            return
-        view = coordinator.current_resources(self)
-        if view and not coordinator.dispatch(key, view, self.get_is_present, self.page):
-            self.show_error(duration=3)

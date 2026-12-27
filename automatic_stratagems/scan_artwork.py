@@ -3,7 +3,7 @@ from collections import Counter
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont
 
 @lru_cache(maxsize=512)
 def icon_color(path, generation=None):
@@ -56,25 +56,29 @@ def badge(image):
 
 # Opaque equivalents of the translucent HUD panels on a dark background.
 HUD = {
-    'offensive': ('#ffa385', '#53393f', 'B', 91),
-    'supply': ('#8dffff', '#2e505b', 'R', 87),
-    'defensive': ('#b9ff85', '#576753', 'B', 80),
-    'mission': ('#ffffac', '#5c5d42', 'B', 104),
+    'offensive': ('#ffa385', '#53393f'),
+    'supply': ('#8dffff', '#2e505b'),
+    'defensive': ('#b9ff85', '#576753'),
+    'mission': ('#ffffac', '#5c5d42'),
 }
 
 
 @lru_cache(maxsize=128)
-def hud_layers(path, generation, category, size):
-    border, background, channel, tint = HUD.get(category, HUD['mission'])
-    with Image.open(path) as source:
-        # Recover the tint/cream blend from the catalog's highest-contrast channel.
-        source = source.convert('RGBA')
-        icon = ImageOps.colorize(source.getchannel(channel), border, 'white',
-                                 blackpoint=tint, whitepoint=247 if channel == 'R' else 217)
-        icon.putalpha(source.getchannel('A'))
-        icon = icon.resize(size, Image.Resampling.LANCZOS)
+def hud_layers(path, generation, category, mask, size):
+    border, background = HUD.get(category, HUD['mission'])
     color = Image.new('RGBA', size, background)
-    color.alpha_composite(icon)
+    if mask and (Path(path).parent.parent / 'masks' / mask).is_file():
+        # The game stores category ink in red and white ink in green.
+        with Image.open(Path(path).parent.parent / 'masks' / mask) as source:
+            weights = source.convert('RGB').resize(size, Image.Resampling.LANCZOS)
+        tint, white = weights.getchannel('R'), weights.getchannel('G')
+        ink = Image.new('RGBA', size, border)
+        ink.putalpha(tint)
+        color.alpha_composite(ink)
+        color.paste('white', (0, 0, *size), white)
+    else:
+        with Image.open(path) as source:
+            color.alpha_composite(source.convert('RGBA').resize(size, Image.Resampling.LANCZOS))
     draw = ImageDraw.Draw(color)
     w, h = size
     stroke = max(1, round(min(size) * 5 / 86))
@@ -92,7 +96,8 @@ def hud_layers(path, generation, category, size):
 
 def hud_icon(view, key, size, level=None):
     path = str(view.root / 'icons' / f'{key}.png')
-    color, gray = hud_layers(path, view.generation, view.categories.get(key), tuple(size))
+    category, mask = view.artwork[key]
+    color, gray = hud_layers(path, view.generation, category, mask, tuple(size))
     if level is None:
         return color.copy()
     result = gray.copy()
