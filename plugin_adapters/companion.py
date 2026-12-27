@@ -61,7 +61,8 @@ class CompanionHost:
                                      MappingProxyType(names), labels,
                                      MappingProxyType(colors), MappingProxyType(artwork),
                                      frozenset(k for k, item in items.items()
-                                               if item.get('category') in ('mission', 'special')))
+                                               if item.get('category') in ('mission', 'special')
+                                               or item.get('provenance', {}).get('id', {}).get('source') == 'mission_hud'))
             return self.view
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             raise FeatureUnavailable(f'Check Scanner setup: {error}') from error

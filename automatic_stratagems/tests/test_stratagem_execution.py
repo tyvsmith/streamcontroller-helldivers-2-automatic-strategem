@@ -98,6 +98,15 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
         self.host.refresh_resources.assert_called_once()
         self.assertEqual(live.levels, {})
 
+        for restriction, label in (({'global': 'jammed'}, 'JAMMED'),
+                                   ({'stratagems': {'A': 'anti_air'}}, 'AA'),
+                                   ({'stratagems': {'B': 'anti_air'}}, '')):
+            live.update_hud(live.process, dict(layout='none', frame_ms=1000000, tiles=[],
+                                               timers={}, restrictions=restriction))
+            for key in (button, saved):
+                self.assertEqual(key.set_center_label.call_args.args[0], label)
+                self.assertEqual(key.set_media.call_args.kwargs['image'], dim if label else source)
+
         live.toggle_recording(live.process)
         live.process.stdin.write.assert_called_once_with(b'start\n')
         self.assertFalse(live.recording)

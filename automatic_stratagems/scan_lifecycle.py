@@ -321,7 +321,7 @@ class ScanLifecycle:
                     accepted = plan.session.finish_transient(plan.token)
                 else:
                     accepted = plan.session.finish(
-                        plan.token, report, plan.resources.stratagems, colors)
+                        plan.token, report, plan.resources.stratagems, colors, plan.resources.mission)
                 if accepted:
                     result = (self.coordinator.page_flow.page_result(
                                   action, report, colors,

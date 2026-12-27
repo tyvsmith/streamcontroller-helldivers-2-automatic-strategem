@@ -275,6 +275,24 @@ class ScanCoordinator:
             self.show_action_error(action)
         return None
 
+    def reset_mission(self, page):
+        """Retry on the next loadout frame if input or a scan is active."""
+        view = self.resources
+        if not self.enabled or view is None or self.operation_lock.locked():
+            return False
+        actions = [a for a in self._attached_actions()
+                   if isinstance(a, AutomaticStratagem) and a.page is page]
+        if any(getattr(a, '_pressed', None) for a in actions):
+            return False
+        for context in {self.context(a) for a in actions}:
+            session = self.session_for(context)
+            if session.snapshot().status == 'scanning':
+                return False
+            if session.reset_mission(view.mission):
+                self.persist_context(context, session)
+                self.redraw(context)
+        return True
+
     def observe_mission(self, page, ids):
         """Yield to input. The session lock protects additions to vacant slots."""
         view = self.resources
@@ -680,11 +698,11 @@ class AutomaticStratagem(ScanActionBase):
             self.set_media(media_path=path)
         self._level = level, count
 
-    def arrival_label(self, key, arrival):
+    def status_label(self, key, status):
         view = self.coordinator.resources
         label = view.locale.get(f'actions.{key}.labels.center', '') if view.show_labels else ''
-        self.set_center_label(f'IN {arrival}s' if arrival else label)
-        self._arrival = arrival
+        self.set_center_label(status or label)
+        self._status = status
 
     def render(self):
         if not self.coordinator.enabled or not self.coordinator.loading(self):
@@ -707,7 +725,9 @@ class AutomaticStratagem(ScanActionBase):
         arrival = live.arrivals.get(key) if active else None
         level = live.levels.get(key) if active else None
         count = (live.charges or {}).get(key) if active else None
-        if arrival is not None:
+        warning = live.warning(key) if active and key else ''
+        status = warning or (f'IN {arrival}s' if arrival else '')
+        if warning or arrival is not None:
             level = 0
         shown = snapshot.revision, slot, key
         loading = self.coordinator.loading(self)
@@ -716,8 +736,8 @@ class AutomaticStratagem(ScanActionBase):
                     and getattr(self, "_level", None) != (level, count)):
                 self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level, count)
             if (key and not loading and self.coordinator.resources is not None
-                    and getattr(self, '_arrival', None) != arrival):
-                self.arrival_label(key, arrival)
+                    and getattr(self, '_status', None) != status):
+                self.status_label(key, status)
             return
         self.displayed = None
         self._displayed_loading = loading
@@ -733,7 +753,7 @@ class AutomaticStratagem(ScanActionBase):
             for position in ('top', 'bottom'):
                 label = view.locale.get(f'actions.{key}.labels.{position}', '') if view.show_labels else ''
                 getattr(self, f'set_{position}_label')(label)
-            self.arrival_label(key, arrival)
+            self.status_label(key, status)
             self.set_background_color([0, 0, 0, 255])
         else:
             label = ('Unknown' if slot in snapshot.unknown_slots else

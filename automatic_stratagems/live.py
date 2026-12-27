@@ -1,6 +1,7 @@
 """Track HUD evidence, record selected crops and render live keys."""
 import json
 import os
+import re
 import signal
 import subprocess
 from threading import Thread
@@ -21,6 +22,17 @@ class LiveHUD(KeyAction):
     _label = 'Live OFF'
     recording = False
     charges = None
+    restrictions = None
+    in_mission = False
+    last_record = None
+
+    def warning(self, key):
+        restrictions = self.restrictions or {}
+        if restrictions.get('global') == 'jammed':
+            return 'JAMMED'
+        if restrictions.get('stratagems', {}).get(key) == 'anti_air':
+            return 'AA'
+        return ''
 
     def on_ready(self):
         self.set_top_label('● REC' if self.recording else '', update=False)
@@ -57,7 +69,7 @@ class LiveHUD(KeyAction):
         try:
             proc = subprocess.Popen(
                 [BINARY, 'watch', '--heartbeat', '--fps', '3', '--backend', 'pipewire',
-                 '--exit-on-eof', '--no-refresh',
+                 '--exit-on-eof', '--no-refresh', '--pre-roll', '10s',
                  '--record-dir', plugin.host.root.parent / 'recordings',
                  '--catalog', plugin.host.root],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True,
@@ -67,6 +79,9 @@ class LiveHUD(KeyAction):
             self.show_error(duration=3)
             return
         self.process = proc
+        self.restrictions = {}
+        self.in_mission = False
+        self.last_record = None
         self.arrivals = {}
         self.charges = {}
         self.levels = {}
@@ -123,21 +138,62 @@ class LiveHUD(KeyAction):
             self._label = label
         coordinator = self.plugin_base.scan_coordinator
         view = coordinator.resources
-        if expanded and view and self.menu_open():
-            ids = [t['id'] for t in tiles if t.get('id') in view.mission
+        fresh = 0 <= time() * 1000 - frame_ms < 1000
+        if fresh and layout == 'mission':
+            self.in_mission = True
+        if fresh and self.in_mission and snapshot.get('loadout_confirmed'):
+            if coordinator.reset_mission(self.page):
+                self.in_mission = False
+        reinforce = fresh and snapshot.get('reinforce_confirmed')
+        menu = expanded and self.menu_open()
+        if view and (menu or reinforce):
+            ids = [t['id'] for t in tiles if menu and t.get('id') in view.mission
                    and t['state'] == 'arrows'
                    and tuple(t.get('directions', ())) == view.stratagems[t['id']]]
+            if reinforce and 'ReinforcementBeacon' in view.mission and 'ReinforcementBeacon' not in ids:
+                ids.append('ReinforcementBeacon')
             coordinator.observe_mission(self.page, ids)
+        if recording and snapshot.get('recording_session'):
+            self.record_assignments(snapshot)
+        restrictions = snapshot.get('restrictions') or {}
         charges = {t['id']: t['charges'] for t in tiles
                    if expanded and t.get('id') and t.get('charges')}
+        charges = snapshot.get('charges', charges)
         timers = snapshot['timers']
         levels = {key: t['percent'] for key, t in timers.items()}
         arrivals = {key: t.get('remaining_seconds', 0) for key, t in timers.items()
                     if t['state'] == 'inbound'}
-        if levels != self.levels or arrivals != self.arrivals or charges != self.charges:
+        if (levels != self.levels or arrivals != self.arrivals or charges != self.charges
+                or restrictions != self.restrictions):
+            self.restrictions = restrictions
             self.charges = charges
             self.levels, self.arrivals = levels, arrivals
             self.redraw()
+
+    def record_assignments(self, snapshot):
+        name = snapshot['recording_session']
+        if not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z-[0-9]+', name):
+            return
+        coordinator = self.plugin_base.scan_coordinator
+        slots = []
+        for action in list(coordinator.actions):
+            if action.page is not self.page or not action.get_is_present() or not hasattr(action, 'slot'):
+                continue
+            shown = action.displayed
+            if shown and isinstance(shown[0], int) and shown[1]:
+                slots.append((shown[1], shown[2] or ''))
+        slots.sort()
+        if self.last_record == (name, slots):
+            return
+        self.last_record = name, slots
+        path = self.plugin_base.host.root.parent / 'recordings' / name / 'assignments.jsonl'
+        try:
+            fd = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, 'a') as log:
+                if os.fstat(fd).st_size < 1024 * 1024:
+                    print(json.dumps({'frame_ms': snapshot['frame_ms'], 'slots': slots}), file=log)
+        except OSError:
+            logger.warning('Cannot save HUD assignment changes')
 
     def menu_open(self):
         # Standalone notifications never authorize arrows alone.
@@ -216,16 +272,21 @@ class SavedStratagem(KeyAction):
         level = live.levels.get(key) if active else None
         arrival = live.arrivals.get(key) if active else None
         count = (live.charges or {}).get(key) if active else None
-        if self._last == (level, arrival, count):
+        warning = live.warning(key) if active else ''
+        if warning:
+            level = 0
+        if self._last == (level, arrival, count, warning):
             return
         size = self.deck_controller.get_key_image_size() or (72, 72)
         for pos in ('top', 'center', 'bottom'):
             text = view.locale.get(f'actions.{key}.labels.{pos}', '') if view.show_labels else ''
-            if pos == 'center' and arrival:
+            if pos == 'center' and warning:
+                text = warning
+            elif pos == 'center' and arrival:
                 text = f'IN {arrival}s'
             getattr(self, f'set_{pos}_label')(text, update=False)
         self.set_media(image=hud_icon(view, key, size, level, count), size=1.0)
-        self._last = level, arrival, count
+        self._last = level, arrival, count, warning
 
     def on_key_down(self, data=None):
         key = self.get_settings().get('stratagem')

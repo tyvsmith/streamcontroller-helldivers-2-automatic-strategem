@@ -1,3 +1,4 @@
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -576,6 +577,10 @@ class ActionSlotCapacityTests(ActionTestHarness, unittest.TestCase):
         self.temporary_setup()
         self.plugin.stratagems.update(BomberNuke=['UP'], BomberRearm=['DOWN'], Hellbomb=['LEFT'])
         self.colors.update(A='blue', BomberNuke='red', BomberRearm='red', Hellbomb='yellow')
+        mission = frozenset({'Hellbomb', 'ReinforcementBeacon', 'AmmoRack', 'SOSBeacon'})
+        self.plugin.stratagems.update(dict.fromkeys(mission, ['LEFT']))
+        self.colors.update(dict.fromkeys(mission, 'yellow'))
+        self.coordinator.resources = replace(self.coordinator.resources, mission=mission)
         filters = {1: 'any', 2: 'red', 3: 'yellow', 4: 'blue', 5: 'yellow'}
         actions = []
         for slot, color in filters.items():
@@ -599,9 +604,23 @@ class ActionSlotCapacityTests(ActionTestHarness, unittest.TestCase):
         saved = self.coordinator.store.load(self.coordinator.identity(actions[0]), self.plugin.stratagems)
         self.assertEqual(dict(saved.snapshot().assignments),
                          {1: 'BomberRearm', 2: 'BomberNuke', 3: None, 4: None, 5: 'Hellbomb'})
+        reset = self.coordinator.reset_mission
+        self.assertTrue(reset(self.page))
+        self.assertEqual(dict(session.snapshot().assignments),
+                         {1: 'BomberRearm', 2: 'BomberNuke', 3: None, 4: None, 5: None})
+        self.assertTrue(observe(self.page, ['SOSBeacon', 'Hellbomb', 'AmmoRack', 'ReinforcementBeacon']))
+        self.assertEqual(session.snapshot().assignments[5], 'ReinforcementBeacon')
+        # With no other visible yellow slot, a missed Reinforce must survive an incremental scan.
+        visible = {k: v for k, v in filters.items() if k != 3}
+        session.finish(session.begin(visible), {'status': 'matched', 'mode': 'mission',
+                                                'rows': [{'id': 'BomberNuke'}, {'id': 'Hellbomb'},
+                                                         {'id': 'BomberRearm'}]},
+                       self.plugin.stratagems, self.colors, mission)
+        self.assertEqual(session.snapshot().assignments[5], 'ReinforcementBeacon')
         session.finish(session.begin(filters), {'status': 'matched', 'mode': 'selection',
                                                 'rows': [{'id': 'A'}]},
-                       self.plugin.stratagems, self.colors)
+                       self.plugin.stratagems, self.colors, mission)
+        self.assertNotIn('ReinforcementBeacon', session.snapshot().assignments.values())
         self.assertNotIn('BomberRearm', session.snapshot().assignments.values())
         self.coordinator.clear(actions[0])
         self.assertFalse(observe(self.page, ['Hellbomb']))

@@ -11,6 +11,20 @@ from typing import Mapping
 SLOT_COLORS = ('any', 'red', 'blue', 'green', 'yellow')
 
 
+REINFORCE = 'ReinforcementBeacon'
+REARMS = ('EagleRearm', 'BomberRearm')
+
+
+def _mission_priority(key):
+    if key == REINFORCE:
+        return 1
+    if key == 'AmmoRack':
+        return 2
+    if key in REARMS:
+        return 3
+    return 5 if key == 'SOSBeacon' else 4
+
+
 def _rearm_ids(ids):
     return [family + 'Rearm' for family in ('Eagle', 'Bomber')
             if any(key and key.startswith(family) and key != family + 'Rearm' for key in ids)]
@@ -239,7 +253,8 @@ class ScanSession:
                 unknown=len(unknown), overflow=0)
             return True
 
-    def finish(self, token: int, report: Mapping, catalog: Mapping, colors: Mapping = None) -> bool:
+    def finish(self, token: int, report: Mapping, catalog: Mapping, colors: Mapping = None,
+               mission=frozenset()) -> bool:
         with self._lock:
             if self._active is None or token != self._active:
                 return False
@@ -281,16 +296,20 @@ class ScanSession:
                            for slot, key in previous.items()}
             if report.get('mode') == 'selection' and status == 'matched' and recognized:
                 for slot, key in assignments.items():
-                    if key in ('EagleRearm', 'BomberRearm') and key not in recognized and key not in rearm:
+                    if (key in mission or key in REARMS) and key not in recognized and key not in rearm:
                         assignments[slot] = None
             surviving = {key for key in (*assignments.values(), *kept.values())
                          if key is not None}
             unconfirmed = {slot for slot, key in assignments.items()
-                           if key is not None and key not in recognized}
+                           if key is not None and key not in recognized and key != REINFORCE}
             unconfirmed_since = {slot: self._unconfirmed_since.get(slot, token)
                                  for slot in unconfirmed}
             pending = [key for key in detected if key is not None and key not in surviving]
             filters = {slot: self._filters[slot] for slot in assignments}
+            # Keep HUD order when every new item has an unrestricted vacancy.
+            free = sum(key is None and filters[slot] == 'any' for slot, key in assignments.items())
+            if mission and len(pending) > free:
+                pending.sort(key=lambda key: _mission_priority(key) if key in mission or key in REARMS else 0)
             _fill_empty(assignments, filters, pending, colors)
             # Give every new item a same-color opportunity before cross-color eviction.
             for same_color in (True, False):
@@ -347,6 +366,22 @@ class ScanSession:
                 last_scan_at=datetime.now(timezone.utc).isoformat())
             return True
 
+    def reset_mission(self, mission):
+        """Forget contextual bindings only after a confirmed transition to loadout."""
+        with self._lock:
+            snapshot = self._snapshot
+            removed = {slot for slot, key in snapshot.assignments.items()
+                       if key in mission and key not in REARMS}
+            if self._active is not None or not removed:
+                return False
+            assignments = dict(snapshot.assignments)
+            for slot in removed:
+                assignments[slot] = None
+                self._unconfirmed_since.pop(slot, None)
+            self._publish(assignments=MappingProxyType(assignments),
+                          unconfirmed_slots=snapshot.unconfirmed_slots - removed)
+            return True
+
     def observe_mission(self, filters, ids, catalog, colors):
         """Add live shortcuts without changing the last scan or moving any binding."""
         with self._lock:
@@ -362,6 +397,7 @@ class ScanSession:
                        if key in catalog and key not in assignments.values()]
             if not pending:
                 return False
+            pending.sort(key=_mission_priority)
             _fill_empty(assignments, filters, pending, colors, snapshot.unknown_slots)
             if assignments == snapshot.assignments:
                 return False
