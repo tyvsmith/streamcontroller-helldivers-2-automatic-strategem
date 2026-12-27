@@ -25,7 +25,7 @@ from .slot_reconciliation import (
     resolved_layout as _resolved_layout,
     settings_color_filter as _settings_color_filter,
 )
-from .scan_artwork import badged_icon
+from .scan_artwork import badged_icon, cooldown_icon
 from .loading_animation import LoadingAnimation
 
 
@@ -285,12 +285,20 @@ class ScanCoordinator:
             self.show_action_error(action)
         return None
 
-    def dispatch(self, key, view, guard):
+    def dispatch(self, key, view, guard, page=None):
         if not self.operation_lock.acquire(blocking=False):
             return False
         try:
             sequence = view.stratagems.get(key)
-            return bool(sequence and guard() and self.host.dispatch(key, sequence))
+            if not sequence or not guard():
+                return False
+            live = getattr(self.plugin, 'live', None)
+            if live is not None and page is not None and live.page is page:
+                try:
+                    return self.host.dispatch(key, sequence, menu_open=live.menu_open())
+                finally:
+                    live.input_finished()
+            return self.host.dispatch(key, sequence)
         finally:
             self.operation_lock.release()
 
@@ -644,6 +652,24 @@ class AutomaticStratagem(ScanActionBase):
         return (not self.has_custom_user_asset() and self.has_image_control()
                 and all(self.has_label_controls()))
 
+    def assignment_icon(self, key, stale, level):
+        view = self.coordinator.resources
+        path = str(Path(view.root) / 'icons' / (key + '.png'))
+        if level is not None:
+            size = self.deck_controller.get_key_image_size() or (72, 72)
+            self.set_media(image=cooldown_icon(path, view.generation, stale, level, size), size=1.0)
+        elif stale:
+            self.set_media(image=badged_icon(path, view.generation).copy())
+        else:
+            self.set_media(media_path=path)
+        self._level = level
+
+    def arrival_label(self, key, arrival):
+        view = self.coordinator.resources
+        label = view.locale.get(f'actions.{key}.labels.center', '') if view.show_labels else ''
+        self.set_center_label(f'IN {arrival}s' if arrival else label)
+        self._arrival = arrival
+
     def render(self):
         if not self.coordinator.enabled or not self.coordinator.loading(self):
             self.stop_loading_animation()
@@ -660,9 +686,21 @@ class AutomaticStratagem(ScanActionBase):
         session = self.coordinator.session(self)
         snapshot = session.snapshot()
         key = snapshot.assignments.get(slot)
+        live = getattr(self.plugin_base, 'live', None)
+        active = live is not None and live.page is self.page
+        arrival = live.arrivals.get(key) if active else None
+        level = live.levels.get(key) if active else None
+        if arrival is not None:
+            level = 0
         shown = snapshot.revision, slot, key
         loading = self.coordinator.loading(self)
         if self.displayed == shown and getattr(self, '_displayed_loading', None) == loading:
+            if (key and not loading and self.coordinator.resources is not None
+                    and getattr(self, "_level", None) != level):
+                self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level)
+            if (key and not loading and self.coordinator.resources is not None
+                    and getattr(self, '_arrival', None) != arrival):
+                self.arrival_label(key, arrival)
             return
         self.displayed = None
         self._displayed_loading = loading
@@ -674,14 +712,11 @@ class AutomaticStratagem(ScanActionBase):
                          'AUTO', slot_label, 'See setup', center_size=28)
         elif key:
             view = self.coordinator.resources
-            path = str(Path(view.root) / 'icons' / (key + '.png'))
-            if slot in snapshot.unconfirmed_slots:
-                self.set_media(image=badged_icon(path, view.generation).copy())
-            else:
-                self.set_media(media_path=path)
-            for position in ('top', 'center', 'bottom'):
+            self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level)
+            for position in ('top', 'bottom'):
                 label = view.locale.get(f'actions.{key}.labels.{position}', '') if view.show_labels else ''
                 getattr(self, f'set_{position}_label')(label)
+            self.arrival_label(key, arrival)
             self.set_background_color([0, 0, 0, 255])
         else:
             label = ('Unknown' if slot in snapshot.unknown_slots else
@@ -762,7 +797,7 @@ class AutomaticStratagem(ScanActionBase):
                     and current.assignments.get(slot) == key
                     and self.displayed == (current.revision, slot, key))
 
-        dispatched = self.coordinator.dispatch(key, view, still_current)
+        dispatched = self.coordinator.dispatch(key, view, still_current, self.page)
         if not dispatched and still_current():
             # A reload may have raced the adapter's final native-action lookup.
             self.coordinator.current_resources()

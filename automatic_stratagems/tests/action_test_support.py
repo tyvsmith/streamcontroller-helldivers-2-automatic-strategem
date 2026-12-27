@@ -21,6 +21,7 @@ class ActionTestHarness:
         with patch.dict(sys.modules, {'gi.repository': gi, 'src.backend.PluginManager.InputBases': bases,
                                      'loguru': types.SimpleNamespace(logger=Mock())}):
             cls.mod = importlib.import_module(plugin_module('automatic_stratagems.scan_actions'))
+            cls.live_module = importlib.import_module(plugin_module('automatic_stratagems.live'))
 
     def setUp(self):
         self.plugin_settings = {'automatic_stratagems_enabled': True}

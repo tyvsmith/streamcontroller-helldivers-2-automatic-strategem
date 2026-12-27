@@ -332,6 +332,9 @@ class AutomaticIntegration(ResourceIntegration):
 
     def shutdown(self, *, uninstall=False):
         self.closed = True
+        live = getattr(self.plugin, 'live', None)
+        if live is not None:
+            live.stop()
         self.host.close()
         try:
             if not self.coordinator.shutdown():

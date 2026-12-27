@@ -10,6 +10,7 @@ from src.backend.PluginManager.ActionHolder import ActionHolder
 from src.backend.PluginManager.ActionInputSupport import ActionInputSupport
 from src.backend.DeckManagement.InputIdentifier import Input
 
+from .automatic_stratagems.live import LiveHUD
 from .automatic_stratagems.host import FeatureConfig
 from .automatic_stratagems.integration import create_integration
 from .plugin_adapters.companion import CompanionHost, MODIFIERS
@@ -37,6 +38,10 @@ class CompanionPlugin(PluginBase):
         self.add_action_holder(ActionHolder(
             plugin_base=self, action_base=SavedStratagem, action_id_suffix='SavedStratagem',
             action_name='Saved Stratagem', action_support={Input.Key: ActionInputSupport.SUPPORTED}))
+        self.live = None
+        self.add_action_holder(ActionHolder(
+            plugin_base=self, action_base=LiveHUD, action_id_suffix='LiveHUD',
+            action_name='Live HUD', action_support={Input.Key: ActionInputSupport.SUPPORTED}))
         self.register()
         self._automatic_integration.resources_changed()
         self._automatic_integration.schedule_visibility()
@@ -123,5 +128,5 @@ class SavedStratagem(KeyAction):
             self.show_error(duration=3)
             return
         view = coordinator.current_resources(self)
-        if view and not coordinator.dispatch(key, view, self.get_is_present):
+        if view and not coordinator.dispatch(key, view, self.get_is_present, self.page):
             self.show_error(duration=3)

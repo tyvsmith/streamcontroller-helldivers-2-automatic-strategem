@@ -48,3 +48,32 @@ def badged_icon(path, generation=None):
     draw.text((left + diameter / 2, top + diameter / 2), '?', font=font,
               fill='#171717', anchor='mm')
     return image
+
+
+@lru_cache(maxsize=32)
+def cooldown_layers(path, generation, stale, size):
+    if stale:
+        icon = badged_icon(path, generation)
+    else:
+        with Image.open(path) as source:
+            icon = source.convert('RGBA')
+    icon = icon.resize(size, Image.Resampling.LANCZOS)
+    color = Image.new('RGBA', size, '#00475c')
+    color.alpha_composite(icon)
+    gray = Image.new('RGBA', size, '#292929')
+    muted = icon.convert('L').point(lambda v: v * .58).convert('RGBA')
+    muted.putalpha(icon.getchannel('A'))
+    gray.alpha_composite(muted)
+    return color, gray
+
+
+def cooldown_icon(path, generation, stale, level, size):
+    color, gray = cooldown_layers(path, generation, stale, size)
+    result = gray.copy()
+    edge = round(result.height * level / 100)
+    if edge:
+        result.paste(color.crop((0, 0, result.width, edge)), (0, 0))
+    if 0 < level < 100:
+        y = min(edge, result.height - 1)
+        result.paste('white', (0, y, result.width, y + 1))
+    return result

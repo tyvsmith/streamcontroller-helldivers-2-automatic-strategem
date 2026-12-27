@@ -67,7 +67,7 @@ class CompanionHost:
                 except (OSError, UInputError):
                     logging.exception('Cannot open /dev/uinput')
 
-    def dispatch(self, key, sequence):
+    def dispatch(self, key, sequence, *, menu_open=False):
         with self.lock:
             if self.closed or not sequence:
                 return False
@@ -102,9 +102,10 @@ class CompanionHost:
                         return False
                     sleep(.2)
                 mod = ecodes.ecodes[modifier]
-                if not self.hero:
+                hold = settings.get('hold_modifier', True)
+                if not self.hero and (hold or not menu_open):
                     send(mod, True)
-                    if not settings.get('hold_modifier', True):
+                    if not hold:
                         send(mod, False)
                 for code in codes:
                     send(code, True)

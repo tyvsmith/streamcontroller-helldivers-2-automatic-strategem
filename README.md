@@ -20,6 +20,16 @@ The Flatpak uses `flatpak-spawn --host` to run the packaged CLI for Steam access
 
 Use a centered, full game frame with the loadout or expanded mission HUD open. Only the primary player is scanned. Entries without icons or directions stay unassigned. Existing companion action IDs and pages remain valid. Rescan after upgrading if an old catalog ID has changed. Replace any original Hero toggle with the companion toggle.
 
+### Live HUD (experimental)
+
+Add **Live HUD** beside assigned **Automatic Stratagem** buttons. Tap it and select the game window in the desktop sharing dialog. The bundled Go watcher uses PipeWire and GStreamer inside the Flatpak. Tap again or leave the page to stop.
+
+Opening the menu leaves ready buttons unchanged. An inbound delivery shows a gray icon with a countdown such as **IN 9s**. The separate cooldown starts when the watcher sees the recharge notification. Both English timers can appear with the menu closed.
+
+During cooldown the whole key starts gray. A one-pixel white line moves down the key, restoring the icon’s color over a teal background. The normal artwork returns when the timer ends. The countdown continues when you close the menu. The watcher uses the visible minutes and seconds, estimating total duration from the fill line when available. Without a line or a previous duration, the first reading starts at zero fill. If digits are unreadable, the watcher can estimate from a learned duration or successive fill positions. Only English cooldown text starts tracking, even when the digits are unreadable. Leaving the page clears timers. With only one fill measurement and no known duration, the icon holds its last fill until more evidence arrives. Visible arrows clear the estimate.
+
+With Hold Modifier off, pressing an assigned button skips the opening tap when the watcher recently read arrows on this page. Tracking means the watcher sees the HUD but cannot confirm the menu is open. Wait for Live ON before pressing. A fast open or close can race the next frame. Watching alone never changes assignments or sends keys.
+
 To export a fixed page, run `python scan.py --capture hud.jpg --output page.json` from the built plugin. Import the JSON into StreamController.
 
 ## Verify
