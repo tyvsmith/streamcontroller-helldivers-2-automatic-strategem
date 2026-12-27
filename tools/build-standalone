@@ -15,10 +15,17 @@ else
     (cd "$notices" && CGO_ENABLED=0 go build -o "$stage/hd2-stratagem-util" .)
 fi
 "$stage/hd2-stratagem-util" version
-"$stage/hd2-stratagem-util" watch --heartbeat --exit-on-eof --help >/dev/null 2>&1 || {
-    echo "Build with a CLI that supports watch --heartbeat --exit-on-eof" >&2
+# Reject older watchers before packaging, without needing a Steam installation.
+probe="$stage/probe"
+mkdir -p "$probe/masks"
+cp automatic_stratagems/assets/icons/auto-{red,blue}.png "$probe/masks/"
+echo '{"schema_version":1,"stratagems":[{"id":"sample"}]}' > "$probe/catalog.json"
+if ! "$stage/hd2-stratagem-util" watch --no-refresh --catalog "$probe" "$probe/masks/auto-red.png" |
+        grep -q '"timers":'; then
+    echo "Build with a CLI that streams timers" >&2
     exit 1
-}
+fi
+rm -r "$probe"
 cp "$notices"/{NOTICE,THIRD_PARTY_NOTICES.txt} "$stage/"
 cp -r LICENSE README.md main.py core.py scan.py __init__.py manifest.json locales store starter.scpage "$stage"
 mkdir "$stage/plugin_adapters"
