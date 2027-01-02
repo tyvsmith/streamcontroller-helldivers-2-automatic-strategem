@@ -4,7 +4,7 @@ Standalone StreamController plugin for Linux. The companion captures a Gamescope
 
 ## Install
 
-1. Run `tools/build-standalone` with the Go repo next to this checkout, or set `HD2_CLI` to an existing Linux executable. Keep its matching `NOTICE` and `THIRD_PARTY_NOTICES.txt` beside it or point `HD2_GO_SOURCE` at their directory.
+1. Run `tools/build-standalone` with the Go repo next to this checkout, or set `HD2_CLI` to an existing Linux executable. Keep its matching `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.txt` beside it or point `HD2_GO_SOURCE` at their directory.
 2. Quit StreamController. Back up the existing companion outside the plugins directory. Copy `dist/net_ty_helldivers_2_companion` into StreamController’s data/plugins folder.
 3. Restart StreamController. Open **HELLDIVERS 2 Companion** settings and check **Scanner setup**.
 

@@ -16,6 +16,10 @@ else
 fi
 "$stage/hd2-stratagem-util" version
 # Reject older watchers before packaging, without needing a Steam installation.
+if ! "$stage/hd2-stratagem-util" catalog --help 2>&1 | grep -F -- '-refresh-community' >/dev/null; then
+    echo "Build with a CLI that supports catalog --refresh-community" >&2
+    exit 1
+fi
 probe="$stage/probe"
 mkdir -p "$probe/masks"
 cp automatic_stratagems/assets/icons/auto-{red,blue}.png "$probe/masks/"
@@ -26,6 +30,7 @@ if ! "$stage/hd2-stratagem-util" watch --pre-roll 10s --record-dir "$probe/recor
     exit 1
 fi
 rm -r "$probe"
+cp "$notices/LICENSE" "$stage/hd2-stratagem-util.LICENSE"
 cp "$notices"/{NOTICE,THIRD_PARTY_NOTICES.txt} "$stage/"
 cp -r LICENSE README.md main.py core.py scan.py __init__.py manifest.json locales store starter.scpage "$stage"
 mkdir "$stage/plugin_adapters"
