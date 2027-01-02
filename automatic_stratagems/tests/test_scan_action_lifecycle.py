@@ -630,6 +630,22 @@ class ActionSlotCapacityTests(ActionTestHarness, unittest.TestCase):
         self.assertFalse(observe(self.page, ['AmmoRack']))
         self.assertTrue(reset(self.page))
         self.assertIsNone(session.snapshot().assignments[5])
+        # A new lobby restores equipment, but neither objective variant carries over.
+        frv, extended = 'FRV_Flamethrower', 'FRV_Flamethrower_Extended'
+        mission = mission | {extended, 'CarryData', 'CyborgCarryData'}
+        self.plugin.stratagems.update(dict.fromkeys([frv, extended, 'CarryData', 'CyborgCarryData'], ['UP']))
+        self.colors.update({frv: 'blue', extended: 'blue', 'CarryData': 'yellow', 'CyborgCarryData': 'yellow'})
+        self.coordinator.resources = replace(self.coordinator.resources, mission=mission)
+        session.finish(session.begin(visible, replace=True),
+                       {'status': 'matched', 'mode': 'mission', 'rows': [{'id': frv}, {'id': 'CarryData'}]},
+                       self.plugin.stratagems, self.colors, mission)
+        self.assertTrue(observe(self.page, [extended, 'CyborgCarryData'],
+                                {frv: extended, 'CarryData': 'CyborgCarryData'}))
+        self.assertEqual(session.snapshot().assignments[4], extended)
+        self.assertEqual(session.snapshot().assignments[5], 'CyborgCarryData')
+        reset(self.page)
+        self.assertEqual(session.snapshot().assignments[4], frv)
+        self.assertIsNone(session.snapshot().assignments[5])
         self.coordinator.clear(actions[0])
         self.assertFalse(observe(self.page, ['Hellbomb']))
         self.assertFalse(any(session.snapshot().assignments.values()))

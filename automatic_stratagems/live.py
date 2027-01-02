@@ -14,12 +14,7 @@ from src.backend.PluginManager.InputBases import KeyAction
 from .go_cli import BINARY
 from .host import FeatureUnavailable
 from .scan_artwork import hud_icon
-
-
-VARIANT_PAIRS = {
-    'CarryData': 'CyborgCarryData',
-    'FRV_Flamethrower': 'FRV_Flamethrower_Extended',
-}
+from .scan_session import VARIANT_PAIRS
 
 
 def resolved_variants(tiles, view):

@@ -15,6 +15,12 @@ REINFORCE = 'ReinforcementBeacon'
 REARMS = ('EagleRearm', 'BomberRearm')
 
 
+VARIANT_PAIRS = {
+    'CarryData': 'CyborgCarryData',
+    'FRV_Flamethrower': 'FRV_Flamethrower_Extended',
+}
+
+
 def _mission_priority(key):
     if key == REINFORCE:
         return 1
@@ -378,7 +384,7 @@ class ScanSession:
                 last_scan_at=datetime.now(timezone.utc).isoformat())
             return True
 
-    def reset_mission(self, mission):
+    def reset_mission(self, mission, catalog):
         """Forget contextual bindings only after a confirmed transition to loadout."""
         with self._lock:
             snapshot = self._snapshot
@@ -387,8 +393,11 @@ class ScanSession:
             if self._active is not None or not removed:
                 return False
             assignments = dict(snapshot.assignments)
-            for slot in removed:
-                assignments[slot] = None
+            defaults = {alt: key for key, alt in VARIANT_PAIRS.items()
+                        if key in catalog and key not in mission}
+            for slot in sorted(removed):
+                default = defaults.get(assignments[slot])
+                assignments[slot] = default if default not in assignments.values() else None
                 self._unconfirmed_since.pop(slot, None)
             self._publish(assignments=MappingProxyType(assignments),
                           unconfirmed_slots=snapshot.unconfirmed_slots - removed)

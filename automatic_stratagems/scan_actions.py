@@ -292,7 +292,7 @@ class ScanCoordinator:
             session = self.session_for(context)
             if session.snapshot().status == 'scanning':
                 return False
-            if session.reset_mission(view.mission):
+            if session.reset_mission(view.mission, view.stratagems):
                 self.persist_context(context, session)
                 self.redraw(context)
         return True
