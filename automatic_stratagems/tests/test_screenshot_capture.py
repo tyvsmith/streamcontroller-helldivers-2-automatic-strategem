@@ -2,7 +2,6 @@ import importlib
 import json
 import os
 from pathlib import Path
-import stat
 import sys
 import threading
 import time
@@ -62,61 +61,6 @@ class ScreenshotCaptureTests(unittest.TestCase):
                       script=sys.executable, delete_after_scan=True)
         values.update(updates)
         return self.config(**values)
-
-    def test_module_imports_without_pillow_or_evdev(self):
-        source = Path(self.capture.__file__).read_text()
-        tree = __import__('ast').parse(source)
-        top_imports = {
-            alias.name.split('.')[0]
-            for node in tree.body if isinstance(node, (__import__('ast').Import,
-                                                        __import__('ast').ImportFrom))
-            for alias in node.names
-        }
-        self.assertNotIn('PIL', top_imports)
-        self.assertNotIn('evdev', top_imports)
-
-    def test_lower_capture_modules_never_import_the_facade(self):
-        ast = __import__('ast')
-        for module in (self.cleanup, self.files, self.source, self.trigger,
-                       self.detect):
-            tree = ast.parse(Path(module.__file__).read_text())
-            imported = [
-                node.module or '' for node in ast.walk(tree)
-                if isinstance(node, ast.ImportFrom)
-            ] + [alias.name for node in ast.walk(tree)
-                 if isinstance(node, ast.Import) for alias in node.names]
-            top = {alias.name.split('.')[0] for node in tree.body
-                   if isinstance(node, (ast.Import, ast.ImportFrom))
-                   for alias in node.names}
-            with self.subTest(module=module.__name__):
-                self.assertFalse([name for name in imported
-                                  if 'screenshot_capture' in name])
-                self.assertFalse(top & {'PIL', 'evdev'})
-        # Trigger and detect are siblings; neither needs the other.
-        trigger_source = Path(self.trigger.__file__).read_text()
-        detect_source = Path(self.detect.__file__).read_text()
-        self.assertNotIn('screenshot_detect', trigger_source)
-        self.assertNotIn('screenshot_trigger', detect_source)
-
-    def test_facade_names_are_the_lower_module_objects(self):
-        for name in ('cleanup_screenshot',):
-            self.assertIs(getattr(self.capture, name), getattr(self.cleanup, name))
-        for name in ('resolve_source', 'is_steam_managed'):
-            self.assertIs(getattr(self.capture, name), getattr(self.source, name))
-        for name in ('_source_kind', '_trigger_snapshot', '_wait_for_screenshot'):
-            self.assertIs(getattr(self.capture, name), getattr(self.detect, name))
-        for name in ('_key_codes', '_script_path', '_run_script', '_capture_hotkey'):
-            self.assertIs(getattr(self.capture, name), getattr(self.trigger, name))
-        # No stale facade copies that a patch could target without effect.
-        for name in ('_CLEANUP_LOCK', '_CLEANUP_RECORDS', 'THUMBNAIL_WAIT_SECONDS',
-                     '_steam_directories', '_wait_for_steam_thumbnail',
-                     '_delete_cleanup_pairs', '_fingerprint_descriptor',
-                     'MAX_DIRECTORY_ENTRIES', '_register_cleanup',
-                     '_steam_thumbnail_snapshot', 'WAIT_SECONDS',
-                     'MAX_CAPTURE_OUTPUT_BYTES', '_read_triggered_candidate',
-                     '_cancellable_sleep', '_absolute', '_directory_snapshot',
-                     '_stable_fingerprint', 'SUPPORTED_SUFFIXES'):
-            self.assertFalse(hasattr(self.capture, name), name)
 
     def registered(self, config, name='new.png', newly_created=True, steam=None):
         path = self.image(name)

@@ -29,7 +29,7 @@ class Host:
         self.plugin = types.SimpleNamespace(
             stratagems={'A': ['UP']}, get_settings=lambda: {})
         self.host = types.SimpleNamespace(config=types.SimpleNamespace(owner_id='net_ty_helldivers_2_companion'))
-        self.resources = types.SimpleNamespace(stratagems=self.plugin.stratagems)
+        self.resources = types.SimpleNamespace(stratagems=self.plugin.stratagems, mission=frozenset())
         self.sessions = {}
         self.state_errors = {}
         self.active_scans = {}
@@ -236,9 +236,10 @@ class OpenTemporaryTests(GeneratedPageFlowTestCase):
         # A 1x3 deck leaves one slot beside Back and the scanner.
         self.pages.layout.return_value = (1, 3)
         self.host.resources.stratagems = {'A': ['UP'], 'B': ['DOWN'], 'C': ['LEFT']}
+        self.host.resources.mission = {'B', 'C'}
         action = self.action()
         self.host.flow.open_temporary = Mock()
-        report = {'status': 'matched', 'rows': [{'id': 'A'}, {'id': 'B'}, {'id': 'C'}]}
+        report = {'status': 'matched', 'rows': [{'id': 'B'}, {'id': 'A'}, {'id': 'C'}]}
         snapshot = self.host.flow.page_result(action, report, {})
         self.assertEqual(dict(snapshot.assignments), {1: 'A'})
         self.assertEqual((snapshot.status, snapshot.message, snapshot.overflow),

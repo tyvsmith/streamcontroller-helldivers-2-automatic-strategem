@@ -35,7 +35,7 @@ class RunnerTests(unittest.TestCase):
         self.addCleanup(cache.cleanup)
         self.resource_options = dict(upstream_path='/upstream', owner_id=PACKAGE,
                                      cache_root=Path(cache.name) / PACKAGE)
-        self.child_env = {'HD2_UPSTREAM': '/upstream', 'HD2_OWNER_ID': PACKAGE,
+        self.child_env = {'HD2_CATALOG': '/upstream', 'HD2_OWNER_ID': PACKAGE,
                           'HD2_CACHE_ROOT': str(self.resource_options['cache_root'])}
         environment = patch.dict(os.environ, {'XDG_CACHE_HOME': cache.name})
         environment.start()
@@ -43,8 +43,7 @@ class RunnerTests(unittest.TestCase):
 
     @staticmethod
     def runtime(interpreter='/sandbox/python', *, profile='sandbox', env=None):
-        return ScannerRuntime(Path(interpreter), MappingProxyType(env or {}),
-                              profile, None)
+        return ScannerRuntime(Path(interpreter), MappingProxyType(env or {}))
 
     def test_catalog_path_is_child_only_for_native_and_flatpak(self):
         for flatpak in (False, True):
@@ -56,8 +55,8 @@ class RunnerTests(unittest.TestCase):
                      (0, json.dumps(VALID_REPORT).encode(), b'')]) as child:
                 before = {k: os.environ.get(k) for k in self.child_env}
                 scan_runner.run_scan('/companion', **self.resource_options, backend='screenshot')
-                self.assertEqual(child.call_args_list[1].kwargs['env']['HD2_UPSTREAM'], '/upstream')
-                self.assertEqual(child.call_args_list[2].kwargs['env']['HD2_UPSTREAM'], '/upstream')
+                self.assertEqual(child.call_args_list[1].kwargs['env']['HD2_CATALOG'], '/upstream')
+                self.assertEqual(child.call_args_list[2].kwargs['env']['HD2_CATALOG'], '/upstream')
                 for invocation in child.call_args_list:
                     for key, value in self.child_env.items():
                         self.assertEqual(invocation.kwargs['env'][key], value)
@@ -240,6 +239,7 @@ class RunnerTests(unittest.TestCase):
                         scan_runner.validate_image_source_report(
                             {'source': metadata}, {'kind': kind, 'path': configured})
 
+    @patch.dict(os.environ, {'HD2_CATALOG': '/dummy'})
     def test_image_source_cli_uses_loader_for_preflight_and_scan(self):
         source = {'kind': 'file', 'selection': 'folder', 'path': '/shared/new.png',
                   'fingerprint': 'c' * 64, 'mtime_ns': 12, 'size_bytes': 100}
@@ -252,11 +252,11 @@ class RunnerTests(unittest.TestCase):
         with patch.dict(sys.modules, {'automatic_stratagems.scanner.screenshot_capture': module}), \
              patch.object(scan_game, 'check_capture_setup') as capture_setup, \
              patch('automatic_stratagems.scanner.capture_backends.capture_gamescope') as capture, \
-             patch.object(scan_game, 'detect', return_value={
+             patch.object(scan_game, 'scan', return_value={
                  'status': 'matched', 'rows': [], 'warnings': []}), \
              redirect_stdout(io.StringIO()) as output:
             self.assertEqual(scan_game.main([*args, '--check-setup']), 0)
-            self.assertEqual(scan_game.main([*args, '--json', '--no-cache']), 0)
+            self.assertEqual(scan_game.main([*args, '--json']), 0)
         capture_setup.assert_not_called()
         capture.assert_not_called()
         setup.assert_called_once()
@@ -300,18 +300,10 @@ class RunnerTests(unittest.TestCase):
                  Image.new('RGB', (100, 100)),
                  {'kind': 'live', 'backend': 'desktop'}, report)) as capture, \
              redirect_stdout(io.StringIO()):
-            code = scan_game.main(['--capture-backend', 'gamescope', '--json', '--no-cache',
+            code = scan_game.main(['--capture-backend', 'gamescope', '--json',
                                    '--budget-seconds', '5'])
         self.assertEqual(code, 4)
         self.assertEqual(capture.call_args.kwargs['deadline'], 15.0)
-
-    def test_recognition_does_not_start_after_work_deadline(self):
-        image = Image.new('RGB', (100, 100))
-        with patch.object(scan_game.time, 'monotonic', return_value=2.0), \
-             patch.object(scan_game, 'detect_mission_icons') as icons:
-            with self.assertRaisesRegex(scan_game.ScanError, 'deadline'):
-                scan_game.detect(image, 'mission', deadline=1.0)
-        icons.assert_not_called()
 
     def run_script(self, source, *, cancel_event=None, timeout=2,
                    stdout_limit=None, stderr_limit=None):
@@ -529,7 +521,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_missing_interpreter_is_actionable(self):
         with self.assertRaisesRegex(scan_runner.ScanSetupError,
-                                    'automatic_stratagems/requirements.txt'):
+                                    'hd2-stratagem-util'):
             scan_runner.check_scan_setup('/tmp/root-that-does-not-exist', **self.resource_options, flatpak=False)
 
     def test_preflight_passes_exact_backend_to_capture_child(self):
@@ -561,7 +553,7 @@ class RunnerTests(unittest.TestCase):
             scan_runner.check_scan_setup('/tmp/repo', **self.resource_options, flatpak=True,
                                          backend='gamescope')
         self.assertEqual(len(calls), 2)
-        self.assertIn('--preflight', calls[0][0])
+        self.assertIn('version', calls[0][0])
         self.assertEqual(calls[0][1]['env'], {**runtime.env, **self.child_env})
         self.assertIn('--check-setup', calls[1][0])
         self.assertIn('HD2_HOST_JOB_DIRECTORY', calls[1][1]['env'])
@@ -608,18 +600,6 @@ class RunnerTests(unittest.TestCase):
         self.assertNotIn('hyprctl', argv)
         self.assertNotIn('xprop', argv)
         self.assertTrue(command.call_args.kwargs['host'])
-
-    def test_flatpak_gamescope_requires_host_python_for_metadata(self):
-        with patch.dict(os.environ, {
-                'FLATPAK_ID': 'com.core447.StreamController',
-                'HD2_HOST_JOB_DIRECTORY': '/shared/job',
-                'XDG_SESSION_TYPE': 'wayland',
-                'XDG_CURRENT_DESKTOP': 'Hyprland',
-                'WAYLAND_DISPLAY': 'wayland-0'}, clear=True), \
-             patch('automatic_stratagems.scanner.capture.command.run_command',
-                   return_value=b'') as command:
-            scan_game.check_capture_setup('gamescope')
-        self.assertIn('/usr/bin/python3', command.call_args.args[0][-3])
 
     def test_native_preflight_does_not_require_flatpak_transport_leaves(self):
         available = {'gamescopectl', '/usr/bin/python3', '/usr/bin/setsid'}

@@ -12,8 +12,9 @@ import os
 UPSTREAM = 'net_jslay_helldivers_2'
 COMPANION = 'net_ty_helldivers_2_companion'
 ACTIONS = {'ScanStratagems', 'AutomaticStratagem', 'AutoStratagems', 'TemporaryScanBack'}
-SETTINGS = {'automatic_stratagems_enabled', 'scan_workers', 'screenshot_trigger',
-            'screenshot_hotkey', 'screenshot_script', 'screenshot_folder', 'screenshot_delete'}
+SETTINGS = {'scan_workers', 'screenshot_trigger',
+            'screenshot_hotkey', 'screenshot_script', 'screenshot_folder', 'screenshot_delete',
+            'key_delay', 'modifier_key', 'direction_key_layout', 'hold_modifier', 'show_labels'}
 
 
 def remap_paths(value, paths):

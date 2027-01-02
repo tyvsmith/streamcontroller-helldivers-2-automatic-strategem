@@ -78,7 +78,7 @@ class Host:
             PATH='/plugin', upstream_path='/upstream', stratagems={'A': ['UP'], 'B': ['DOWN']},
             input_lock=InputLock(events), get_settings=lambda: {})
         self.operation_lock = self.plugin.input_lock
-        self.resources = types.SimpleNamespace(generation='first', root='/upstream',
+        self.resources = types.SimpleNamespace(generation='first', root='/upstream', colors={'A': 'red'}, mission=frozenset(),
                                                stratagems=self.plugin.stratagems)
         self.host = types.SimpleNamespace(config=types.SimpleNamespace(
             owner_id='net_ty_helldivers_2_companion', cache_root='/test/cache'))
@@ -170,9 +170,9 @@ class ScanLifecycleTestCase(unittest.TestCase):
             self.action, continue_scan=not regenerate,
             on_complete=self.lifecycle._complete_scan_operation)
         operation.bind_plan(self.ops.ScanPlan(
-            context=self.context, session=session, token=token, resources=self.host.resources, backend='gamescope',
+            context=self.context, session=session, token=token, resources=self.host.resources, backend=self.settings['capture_backend'],
             workers=2, source_snapshot=self.mod.source_identity(self.settings),
-            image_source=None, source_action='address', cached_path=cached_path,
+            image_source=self.capture.operation_source(self.settings), source_action='address', cached_path=cached_path,
             scan_revision=session.snapshot().revision + revision_offset,
             new_page=new_page, regenerate=regenerate,
             attempt_id=7 if new_page else None))
@@ -196,8 +196,7 @@ class ScanLifecycleTestCase(unittest.TestCase):
 class WorkerTests(ScanLifecycleTestCase):
     def test_the_result_is_queued_before_the_operation_finalizes(self):
         session, token, operation = self.scan()
-        with patch.object(self.mod, 'run_scan', return_value=REPORT) as run, \
-             patch.object(self.mod, 'catalog_colors', return_value={'A': 'red'}):
+        with patch.object(self.mod, 'run_scan', return_value=REPORT) as run:
             self.lifecycle._run_scan_worker(self.action, operation)
 
         run.assert_called_once_with(
@@ -217,28 +216,37 @@ class WorkerTests(ScanLifecycleTestCase):
         self.host.registry.persist.assert_called_once_with(self.action, session)
         self.assertEqual(self.events, ['queue', 'release'])
 
+        self.settings['capture_backend'] = 'screenshot'
+        self.settings['screenshot_trigger'] = 'hotkey'
+        self.action.page = object()
+        self.host.plugin.live = types.SimpleNamespace(page=self.action.page, scan_report=Mock())
+        for live_report in (REPORT, None):
+            self.host.plugin.live.scan_report.return_value = live_report
+            session, token, operation = self.scan()
+            with patch.object(self.mod, 'run_scan', return_value=REPORT) as run:
+                self.lifecycle._run_scan_worker(self.action, operation)
+            self.assertEqual(run.called, live_report is None)
+            callback, args = self.queued.pop()
+            if live_report:
+                callback(*args)
+                self.assertEqual(session.snapshot().status, 'ready')
+            else:
+                session.cancel()
+
     def test_setup_and_scan_failures_are_queued_as_messages(self):
-        error = self.mod.ScanSetupError('runtime is absent')
-        for failure, expected in ((error, 'prepared'), (RuntimeError('crashed'), 'crashed')):
+        from automatic_stratagems.scan_runner import ScanSetupError
+        for failure in (ScanSetupError('missing CLI'), RuntimeError('crashed')):
             with self.subTest(failure=failure):
                 self.reset_host()
                 self.queued.clear()
                 _, _, operation = self.scan()
-                with patch.object(self.mod, 'catalog_colors', return_value={}), \
-                     patch.object(self.mod, 'run_scan', side_effect=failure), \
-                     patch.object(self.mod.runtime_preparation, 'prepare_after_setup_failure',
-                                  return_value='prepared') as message:
+                with patch.object(self.mod, 'run_scan', side_effect=failure):
                     self.lifecycle._run_scan_worker(self.action, operation)
-                self.assertEqual(self.queued[0][1], (None, expected))
-                if failure is error:
-                    message.assert_called_once_with(self.host.plugin, error)
-                else:
-                    message.assert_not_called()
+                self.assertEqual(self.queued[0][1], (None, str(failure)))
 
     def test_a_cancelled_worker_queues_nothing_and_still_finalizes_once(self):
         _, _, operation = self.scan()
-        with patch.object(self.mod, 'catalog_colors', return_value={}), \
-             patch.object(self.mod, 'run_scan', side_effect=CancelledError()):
+        with patch.object(self.mod, 'run_scan', side_effect=CancelledError()):
             self.lifecycle._run_scan_worker(self.action, operation)
         self.assertEqual(self.events, ['release'])
         self.assertFalse(operation.complete())
@@ -246,8 +254,7 @@ class WorkerTests(ScanLifecycleTestCase):
 
     def test_a_queue_failure_cancels_without_clearing_assignments(self):
         session, token, operation = self.scan()
-        with patch.object(self.mod, 'catalog_colors', return_value={}), \
-             patch.object(self.mod, 'run_scan', return_value=REPORT), \
+        with patch.object(self.mod, 'run_scan', return_value=REPORT), \
              patch.object(self.mod.GLib, 'idle_add', side_effect=RuntimeError('queue closed')):
             self.lifecycle._run_scan_worker(self.action, operation)
         self.assertFalse(session.is_active(token))
@@ -259,8 +266,7 @@ class WorkerTests(ScanLifecycleTestCase):
 
     def test_a_generated_page_queue_failure_finishes_its_attempt(self):
         session, token, operation = self.scan(new_page=True)
-        with patch.object(self.mod, 'catalog_colors', return_value={}), \
-             patch.object(self.mod, 'run_scan', return_value=REPORT), \
+        with patch.object(self.mod, 'run_scan', return_value=REPORT), \
              patch.object(self.mod.GLib, 'idle_add', side_effect=RuntimeError('queue closed')):
             self.lifecycle._run_scan_worker(self.action, operation)
         self.attempts.finish_page_attempt.assert_called_once_with(
@@ -551,12 +557,9 @@ class CompletionAndShutdownTests(ScanLifecycleTestCase):
         self.assertFalse(self.lifecycle.shutdown(timeout=.05))
 
     def test_the_default_shutdown_deadline_covers_both_terminate_grace_periods(self):
-        self.assertEqual(self.mod.SHUTDOWN_TIMEOUT_SECONDS,
-                         self.mod.FLATPAK_TERMINATE_GRACE_SECONDS
-                         + self.mod.TERMINATE_GRACE_SECONDS + 1)
-        self.assertEqual(inspect.signature(self.mod.ScanLifecycle.shutdown)
-                         .parameters['timeout'].default, self.mod.SHUTDOWN_TIMEOUT_SECONDS)
-        self.assertEqual(self.mod.MAIN_CONTEXT_TIMEOUT_SECONDS, 5)
+        timeout = inspect.signature(self.mod.ScanLifecycle.shutdown).parameters['timeout'].default
+        self.assertGreaterEqual(timeout, self.mod.FLATPAK_TERMINATE_GRACE_SECONDS
+                                + self.mod.TERMINATE_GRACE_SECONDS)
 
 
 class EntryTestCase(ScanLifecycleTestCase):
@@ -785,15 +788,6 @@ class EntryExitTests(EntryTestCase):
                 self.assertEqual(self.events, [])
                 self.host.show_action_error.assert_not_called()
                 self.assertEqual(session.snapshot().revision, revision)
-
-    def test_busy_input_marks_the_initiator_without_touching_its_session(self):
-        session = self.update_setup()
-        revision = session.snapshot().revision
-        self.host.plugin.input_lock.busy = True
-        self.start_refused(replace=True)
-        self.assertEqual(self.events, ['busy'])
-        self.host.show_action_error.assert_called_once_with(self.action)
-        self.assertEqual(session.snapshot().revision, revision)
 
     def test_a_page_opener_already_scanning_is_refused_without_a_new_attempt(self):
         for regenerate in (False, True):

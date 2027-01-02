@@ -2,11 +2,13 @@ import importlib
 import json
 from pathlib import Path
 import sys
-import threading
 import time
 import types
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+
+# Keep Pillow's plugin registry alive across the temporary sys.modules patches.
+from PIL import Image  # noqa: F401
 
 from .package_loader import plugin_module
 
@@ -21,9 +23,11 @@ class ActionTestHarness:
         with patch.dict(sys.modules, {'gi.repository': gi, 'src.backend.PluginManager.InputBases': bases,
                                      'loguru': types.SimpleNamespace(logger=Mock())}):
             cls.mod = importlib.import_module(plugin_module('automatic_stratagems.scan_actions'))
+            cls.live_module = importlib.import_module(plugin_module('automatic_stratagems.live'))
 
     def setUp(self):
-        self.plugin_settings = {'automatic_stratagems_enabled': True}
+        self.plugin_settings = {}
+        self.colors = {}
         self.plugin = types.SimpleNamespace(
             stratagems={'A': ['UP']}, PATH='/tmp/plugin', upstream_path='/tmp/plugin',
             lm={}, get_show_labels=lambda: False,
@@ -32,16 +36,16 @@ class ActionTestHarness:
         self.deck = object(); self.page = types.SimpleNamespace(json_path='/tmp/HD2.json')
 
     def make_coordinator(self, state_dir=None, *, owner_id='net_ty_helldivers_2_companion',
-                         cache_root=None, mode='embedded'):
+                         cache_root=None):
         contract = importlib.import_module(plugin_module('automatic_stratagems.host'))
         cache = TemporaryDirectory()
         self.addCleanup(cache.cleanup)
         config = contract.FeatureConfig(owner_id, Path(self.plugin.PATH), Path(state_dir or cache.name),
-                                        Path(cache_root or cache.name), mode)
+                                        Path(cache_root or cache.name))
         self.host = types.SimpleNamespace(config=config, dispatch=Mock(return_value=True))
         self.host.refresh_resources = lambda: contract.ResourceView(
             'loaded', Path(self.plugin.upstream_path), self.plugin.stratagems,
-            self.plugin.lm, self.plugin.get_show_labels())
+            self.plugin.lm, self.plugin.get_show_labels(), self.colors)
         coordinator = self.mod.ScanCoordinator(self.plugin, state_dir, host=self.host)
         coordinator.replace_resources(self.host.refresh_resources(), None)
         self.plugin.scan_coordinator = coordinator

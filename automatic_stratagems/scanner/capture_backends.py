@@ -117,24 +117,21 @@ def capture_gamescope(cancel_event=None, deadline=None):
 
 def capture_issue(image, backend):
     """Reject uniform frames and the known Steam false-color artifact."""
-    import numpy as np
+    from PIL import ImageStat
     preview = image.copy()
     preview.thumbnail((512, 216))
-    rgb = np.asarray(preview.convert('RGB'))
-    if float(rgb.std(axis=(0, 1)).max()) < .5:
+    if max(ImageStat.Stat(preview.convert('RGB')).stddev) < .5:
         return 'Capture is a uniform blank frame.'
     if backend == 'steam':
-        h, s, _ = np.asarray(preview.convert('HSV')).transpose(2, 0, 1)
-        saturated = s > 180
-        magenta = saturated & (h > 190) & (h < 235)
-        green = saturated & (h > 50) & (h < 145)
-        hud = image.crop((round(image.width * .018), round(image.height * .07),
-                          round(image.width * .12), round(image.height * .42))).convert('HSV')
-        pixels = np.asarray(hud)
-        pale = ((pixels[:, :, 1] < 50) & (pixels[:, :, 2] > 180)).mean()
-        if (saturated.mean() > .30 and magenta.mean() > .06 and
-                green.mean() > .06 and pale < .025):
-            return 'Steam capture shows extreme false-color artifacts.'
+        pixels = list(preview.convert('HSV').getdata())
+        saturated = [h for h, s, _ in pixels if s > 180]
+        if (len(saturated) > .30 * len(pixels)
+                and sum(190 < h < 235 for h in saturated) > .06 * len(pixels)
+                and sum(50 < h < 145 for h in saturated) > .06 * len(pixels)):
+            hud = image.crop((round(image.width * .018), round(image.height * .07),
+                              round(image.width * .12), round(image.height * .42))).convert('HSV')
+            if sum(s < 50 and v > 180 for _, s, v in hud.getdata()) < .025 * hud.width * hud.height:
+                return 'Steam capture shows extreme false-color artifacts.'
     return None
 
 
@@ -216,19 +213,21 @@ def scan_live(backend, recognize, save_attempt=None, prepare=lambda image: image
         _check_cancel(cancel_event)
         _check_deadline(deadline)
         try:
+            started = time.monotonic()
             current = _capture_attempt(
                 name, recognize, screenshot, save_attempt, prepare,
                 cancel_event, deadline)
         except (ScanError, OSError, ValueError) as error:
             last_error = error
             attempts.append({'backend': name, 'status': 'error',
-                             'reason': str(error)})
+                             'reason': str(error), 'elapsed_ms': round((time.monotonic()-started)*1000)})
             _check_cancel(cancel_event)
             _check_deadline(deadline)
             if backend != 'auto':
                 break
             continue
 
+        current[3]['elapsed_ms'] = round((time.monotonic()-started)*1000)
         attempts.append(current[3])
         if best is None:
             best = current

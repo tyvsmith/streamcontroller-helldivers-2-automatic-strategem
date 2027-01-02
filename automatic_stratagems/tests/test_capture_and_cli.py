@@ -1,6 +1,6 @@
 """Capture, selection layout, and canonical scanner CLI behavior."""
 import io
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import redirect_stdout
 import json
 import unittest
 from unittest.mock import patch
@@ -8,7 +8,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from automatic_stratagems.scanner.errors import ScanError
-from automatic_stratagems.scanner.scan_game import main, rectangle, detect
+from automatic_stratagems.scanner.scan_game import main, rectangle
 
 
 class CLITests(unittest.TestCase):
@@ -96,18 +96,6 @@ class CLITests(unittest.TestCase):
         self.assertEqual(capture.call_args.args[0], "gamescope")
         sleep.assert_not_called()
         self.assertEqual(json.loads(output.getvalue())['status'], 'error')
-
-    def test_countdown_option_does_not_exist(self):
-        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
-            main(['--delay', '5'])
-        self.assertEqual(error.exception.code, 2)
-
-    def test_unknown_has_no_sequence(self):
-        row = {'id': None, 'text': 'NEW STRATAGEM', 'box': [10, 10, 100, 40]}
-        with patch('automatic_stratagems.scanner.scan_game.detect_mission_icons', return_value=[row]):
-            report = detect(Image.new('RGB', (1000, 1000)), 'mission')
-        self.assertEqual(report['status'], 'partial')
-        self.assertIsNone(report['rows'][0]['sequence'])
 
     def test_normalized_boundary_rejects_nan_and_overflow(self):
         import argparse

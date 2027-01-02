@@ -64,9 +64,6 @@ class UnavailableScanCoordinator:
     def enabled(self):
         return False
 
-    def settings_changed(self):
-        pass
-
     def screenshot_settings_changed(self):
         pass
 
@@ -150,13 +147,10 @@ class AutomaticIntegration(ResourceIntegration):
         self.closed = False
         self.chooser = None
         self.chooser_handler = None
-        self.settings_controls = []
-        self.enable_row = None
-        self.settings_section = None
-        self.setup_needs_action = False
         self.setup_row = None
         self.setup_button = None
         self.preparing = False
+        self.periodic_timer = None
         self.setup_failure = None
 
     def install(self):
@@ -252,9 +246,6 @@ class AutomaticIntegration(ResourceIntegration):
         self.coordinator.disable_compatibility(
             "Automatic scanning is unsupported by this StreamController version: "
             f"{error}")
-        if self.enable_row is not None:
-            self.enable_row.set_subtitle(self.coordinator.compatibility_error)
-            self.enable_row.set_sensitive(False)
 
     def settings_rows(self):
         return settings_rows.build_settings_rows(self)
@@ -265,9 +256,6 @@ class AutomaticIntegration(ResourceIntegration):
     def _save_screenshot_setting(self, key, value):
         settings_rows.save_screenshot_setting(self, key, value)
 
-    def _automatic_row(self):
-        return settings_rows.build_enable_row(self)
-
     def setup_status_text(self):
         """Describe the last recorded scanner preparation for the settings row."""
         return settings_rows.setup_status_text(self.plugin)
@@ -275,15 +263,27 @@ class AutomaticIntegration(ResourceIntegration):
     def _setup_row(self):
         return settings_rows.build_setup_row(self)
 
-    def prepare_runtime(self, *_arguments):
-        """Install the scanner runtime once, off the main thread."""
+    def start_refreshes(self):
+        self.prepare_runtime()
+        integration_ref = ref(self)
+
+        def periodic():
+            integration = integration_ref()
+            if integration is None or integration.closed:
+                return False
+            integration.prepare_runtime()
+            return True
+
+        self.periodic_timer = GLib.timeout_add_seconds(3 * 3600, periodic)
+
+    def prepare_runtime(self, button=None):
         if self.closed or self.preparing:
             return
         self.preparing = True
         self.setup_failure = None
         self.refresh_setup_row()
         try:
-            Thread(target=self._prepare_runtime, name="hd2-scanner-setup",
+            Thread(target=self._prepare_runtime, args=(button is not None,), name="hd2-scanner-setup",
                    daemon=True).start()
         except Exception as error:
             self.preparing = False
@@ -291,9 +291,9 @@ class AutomaticIntegration(ResourceIntegration):
             self.refresh_setup_row()
             log.error(f"Unable to start the scanner runtime setup: {error}")
 
-    def _prepare_runtime(self):
+    def _prepare_runtime(self, force):
         try:
-            result = runtime_preparation.prepare_scanner_runtime(self.plugin)
+            result = runtime_preparation.prepare_scanner_runtime(self.plugin, force=force)
             if result.get('state') == 'error':
                 self._record_setup_failure(result['error'])
         except Exception as error:
@@ -306,6 +306,7 @@ class AutomaticIntegration(ResourceIntegration):
         def refresh():
             integration = integration_ref()
             if integration is not None and not integration.closed:
+                integration.resources_changed()
                 integration.refresh_setup_row()
             return False
 
@@ -315,13 +316,10 @@ class AutomaticIntegration(ResourceIntegration):
             log.error(f"Unable to report the scanner runtime state: {error}")
 
     def _record_setup_failure(self, error):
-        self.setup_failure = (settings_rows.read_status(self.plugin.PATH), str(error))
+        self.setup_failure = (self.host.status, str(error))
 
     def refresh_setup_row(self):
         settings_rows.refresh_setup_row(self)
-
-    def _automatic_changed(self, row, _property):
-        settings_rows.automatic_changed(self, row, _property)
 
     def _workers_row(self):
         return settings_rows.build_workers_row(self)
@@ -331,7 +329,13 @@ class AutomaticIntegration(ResourceIntegration):
 
     def shutdown(self, *, uninstall=False):
         self.closed = True
-        runtime_preparation.stop_runtime_install()
+        if self.periodic_timer is not None:
+            GLib.source_remove(self.periodic_timer)
+            self.periodic_timer = None
+        live = getattr(self.plugin, 'live', None)
+        if live is not None:
+            live.stop()
+        self.host.close()
         try:
             if not self.coordinator.shutdown():
                 log.error("Automatic scanner cleanup did not finish before shutdown deadline")
@@ -371,22 +375,8 @@ class UnavailableAutomaticIntegration(ResourceIntegration):
                   for spec in ACTION_SPECS.values()))
 
     def settings_rows(self):
-        if self.host.config.mode == 'companion':
-            return [Adw.ActionRow(title="Automatic stratagem settings",
-                                  subtitle=self.coordinator.compatibility_error)]
-        rows = [
-            Adw.SwitchRow(
-                title="Enable automatic stratagems",
-                subtitle=self.coordinator.compatibility_error,
-            ),
-            Adw.ActionRow(
-                title="Automatic stratagem settings",
-                subtitle=self.coordinator.compatibility_error,
-            ),
-        ]
-        for row in rows:
-            row.set_sensitive(False)
-        return rows
+        return [Adw.ActionRow(title="Automatic stratagem settings",
+                              subtitle=self.coordinator.compatibility_error)]
 
     def schedule_visibility(self):
         return False

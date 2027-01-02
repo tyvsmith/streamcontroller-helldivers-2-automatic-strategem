@@ -45,7 +45,8 @@ class GeneratedPageFlow:
         rows, columns = self.temporary_pages.layout(action.deck_controller)
         result = ScanSession()
         token = result.begin(range(1, rows * columns - 1))
-        result.finish(token, report, self.coordinator.resources.stratagems, colors)
+        view = self.coordinator.resources
+        result.finish(token, report, view.stratagems, colors, view.mission)
         if result.snapshot().recognized:
             self.open_temporary(action, result, replace_path=replace_path)
         return result.snapshot()

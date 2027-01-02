@@ -1,10 +1,7 @@
 """Capture through Gamescope or a configured screenshot and recognize stratagems."""
 
 import argparse
-from concurrent.futures import CancelledError, ThreadPoolExecutor
-from contextlib import nullcontext
-from collections.abc import Callable
-from dataclasses import dataclass
+from concurrent.futures import CancelledError
 from datetime import datetime, timezone
 import json
 import math
@@ -19,7 +16,6 @@ import tempfile
 import threading
 import time
 
-import cv2
 from PIL import Image, ImageDraw
 
 from automatic_stratagems.host_commands import HostCommandError
@@ -29,12 +25,7 @@ from .resources import scanner_owner
 from .image_decode import decode_image
 from .limits import MAX_ENCODED_IMAGE_BYTES
 from .capture_backends import BACKENDS, scan_live
-from .icon_normalization import normalize_icon
-from .layout.geometry import SelectionGeometry, normalized_band
-from .recognize.constants import TILE_PX
-from .selection_layout import empty_tile, find_selection_band, selection_boxes
-from .stratagem_detection import catalog, detect_icons, detect_mission_icons
-from .recognition_cache import scanner_cache
+from ..go_cli import scan
 
 
 HOST_PREFLIGHT = r'''
@@ -148,114 +139,6 @@ def load_replay_image(path):
         raise ScanError(f'Cannot read replay image: {error}') from error
 
 
-SELECTION_WARNING = "Selection layout uses calibrated Ready-bar ratios; four-player live coverage is unverified."
-MISSION_WARNING = "Mission detection uses icons first, then names and complete arrow sequences for unknown rows; scrambled or obscured evidence can remain unknown."
-
-
-@dataclass(frozen=True)
-class ScanMode:
-    """One scan mode: the function that recognizes a capture, and the warning its report carries.
-
-    recognize(im, band, *, entries, executor, cache, deadline, cancel_event) returns
-    (rows, layout), with every row box in source pixels. All modes share that signature so
-    detect calls them alike; a mode documents the arguments it does not use.
-    """
-
-    recognize: Callable
-    warning: str
-
-
-def resolve_auto_mode(im):
-    """Choose selection only when one Ready bar shows at least two occupied top tiles."""
-    try:
-        band = find_selection_band(im)
-        top = selection_boxes(im, band)[:7]
-        if sum(not empty_tile(im, box, frame_occupancy=True) for box in top) < 2:
-            band = None
-    except ScanError:
-        band = None
-    return ("selection", band) if band is not None else ("mission", None)
-
-
-def _scan_selection(im, band, *, entries, executor, cache, deadline, cancel_event):
-    """Match the occupied tiles above one Ready bar and describe that layout.
-
-    Detects the band when none is given. Empty tiles are reported, not matched. Tiles are
-    matched on the calibrated crop, and each row's box is restored to source pixels.
-    Tile matching has no cancellation points, so deadline and cancel_event are unused;
-    detect checks cancellation at entry and the deadline before and after this call.
-    """
-    band = band or find_selection_band(im)
-    boxes = selection_boxes(im, band)
-    empty = [box for i, box in enumerate(boxes) if empty_tile(im, box, frame_occupancy=i < 7)]
-    occupied = [box for box in boxes if box not in empty]
-    # The matcher origin spans every tile, empty or not.
-    geometry = SelectionGeometry.for_band(band, boxes)
-    image = geometry.crop(im)
-    rows = detect_icons(image, entries, geometry.to_local(occupied), executor=executor, cache=cache)
-    for row, box in zip(rows, occupied):
-        row["box"] = box
-    layout = {"ready_bar": band, "normalized_ready_bar": normalized_band(im, band),
-              "empty_tiles": empty, "calibrated": True}
-    return rows, layout
-
-
-def _scan_mission(im, band, *, entries, executor, cache, deadline, cancel_event):
-    """Detect mission-menu icons, then try name and arrow evidence on unknown rows.
-
-    Fallbacks skip conflicted rows, and a row can stay unknown. They raise CancelledError
-    once cancel_event is set; past the deadline they stop and mark the remaining unknown
-    rows deadline_exhausted instead of raising. band is unused: mission rows are found by
-    their icon frames.
-    """
-    from .mission_fallbacks import apply_mission_fallbacks
-    rows = detect_mission_icons(im, entries, executor=executor, cache=cache)
-    rows = apply_mission_fallbacks(im, rows, entries, deadline=deadline, cancel_event=cancel_event)
-    return rows, {"icon_region": [0, 0, .15, .53], "calibrated": True}
-
-
-SELECTION = ScanMode(recognize=_scan_selection, warning=SELECTION_WARNING)
-MISSION = ScanMode(recognize=_scan_mission, warning=MISSION_WARNING)
-MODES = {"selection": SELECTION, "mission": MISSION}
-
-
-def detect(im, mode, band=None, *, executor=None, cache=None, deadline=None,
-           cancel_event=None):
-    """Run one scan mode over im and return a findings report.
-
-    mode "auto" resolves to "selection" or "mission" via resolve_auto_mode, which
-    detects its own Ready bar and replaces band when it finds one. Any other value
-    that is not "selection" runs mission recognition regardless of its name. band is
-    a source-pixel Ready bar box; a given band skips Ready-bar detection only when
-    mode is "selection".
-
-    Raises CancelledError if cancel_event is already set on entry, or from mission
-    fallbacks; selection mode does not check it again. Raises ScanError when the
-    deadline has passed on entry or after recognition, and when selection cannot
-    read a Ready bar or its tiles.
-    """
-    if cancel_event is not None and cancel_event.is_set():
-        raise CancelledError()
-    _check_work_deadline(deadline)
-    entries = catalog()
-    if mode == "auto":
-        mode, found = resolve_auto_mode(im)
-        if found is not None:
-            band = found
-    scan = MODES.get(mode, MISSION)
-    rows, layout = scan.recognize(im, band, entries=entries, executor=executor, cache=cache,
-                                  deadline=deadline, cancel_event=cancel_event)
-    warnings = [scan.warning]
-    _check_work_deadline(deadline)
-    for row in rows:
-        key = row["id"]
-        row["name"] = entries[key]["name"] if key else row.get("text", "Unrecognized tile (possibly empty)")
-        row["status"] = "matched" if key else "unknown"
-        row["sequence"] = entries[key]["sequence"] if key else None
-    status = "no_detections" if not rows else "partial" if any(r["id"] is None for r in rows) else "matched"
-    return {"mode": mode, "status": status, "rows": rows, "layout": layout, "warnings": warnings}
-
-
 def print_findings(report):
     """Print a human-readable summary of a findings report to stdout."""
     print(f"{report['mode']} | {report['size'][0]}x{report['size'][1]} | "
@@ -271,7 +154,7 @@ def print_findings(report):
         else:
             print(f"  UNKNOWN  {row['name']} (no sequence assigned)")
     if not report["rows"]:
-        print("  No stratagems recognized. Open the expanded menu, or try --mode selection.")
+        print("  No stratagems recognized. Open the expanded menu.")
     for warning in report["warnings"]:
         print(f"  Note: {warning}")
 
@@ -318,10 +201,7 @@ def write_debug(directory, im, report):
         for i, row in enumerate(report.get("rows", []), 1):
             x, y, w, h = row["box"]
             tile = im.crop((x, y, x + w, y + h))
-            if report.get('mode') == 'mission':
-                tile = tile.resize((TILE_PX, TILE_PX))
-            normalize_icon(tile, mission=report.get('mode') == 'mission').save(
-                directory / f'normalized-{i:02d}.png', compress_level=1)
+            tile.save(directory / f'tile-{i:02d}.png', compress_level=1)
             color = "lime" if row["id"] else "orange"
             draw.rectangle((x-left, y-top, x+w-left, y+h-top), outline=color,
                            width=max(2, im.width // 1000))
@@ -395,7 +275,7 @@ def main(argv=None):
 
     Returns a process exit code: 0 for a matched report or a successful
     --check-setup, 3 for partial, 4 for no_detections, and 1 when cancellation or a
-    scan, host-command, OS, value, subprocess or OpenCV error stops the run.
+    scan, host-command, OS, value, subprocess error stops the run.
     Argument errors raise SystemExit(2); any other exception propagates.
     """
     parser = argparse.ArgumentParser(description=__doc__)
@@ -403,8 +283,6 @@ def main(argv=None):
     parser.add_argument('--workers', type=int, default=2, help='Parallel icon workers, 1–32 (default: 2; 1 disables parallel matching)')
     parser.add_argument('--budget-seconds', type=float, default=110,
                         help=argparse.SUPPRESS)
-    parser.add_argument('--cache-dir', type=Path, help='Persistent icon cache directory (default: XDG cache directory)')
-    parser.add_argument('--no-cache', action='store_true', help='Disable persistent icon-result caching')
     parser.add_argument("--image", type=Path, help="Replay an image instead of capturing")
     parser.add_argument('--image-source-kind', choices=['file', 'folder', 'path'],
                         help='Read a complete image from a file or the newest in a folder')
@@ -416,9 +294,7 @@ def main(argv=None):
     parser.add_argument('--screenshot-hotkey', default='KEY_F12')
     parser.add_argument('--screenshot-script', default='')
     parser.add_argument('--delete-screenshot', action='store_true')
-    parser.add_argument("--mode", choices=["auto", "mission", "selection"], default="auto")
     parser.add_argument("--viewport", type=rectangle, help="Normalized game viewport x,y,w,h; trims letterboxing")
-    parser.add_argument("--selection-band", type=rectangle, help="Normalized left player's complete Ready bar x,y,w,h within viewport")
     parser.add_argument("--json", action="store_true", help="Emit machine-readable findings")
     parser.add_argument("--check-setup", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--debug-dir", type=Path, help="Save capture/findings; create a new child run if directory exists")
@@ -438,10 +314,6 @@ def main(argv=None):
         parser.error('--workers must be between 1 and 32')
     if not 1 <= args.budget_seconds <= 115:
         parser.error('--budget-seconds must be between 1 and 115')
-    # Bound native parallelism too; otherwise each row worker can create more threads.
-    cv2.setNumThreads(1)
-    if args.selection_band and args.mode == "mission":
-        parser.error("--selection-band cannot be used with --mode mission")
     start = time.monotonic()
     im = None
     debug = None
@@ -479,7 +351,6 @@ def main(argv=None):
             else:
                 check_capture_setup(args.capture_backend, cancel_event=cancel_event)
             return 0
-        cache = None if args.no_cache else scanner_cache(args.cache_dir)
         if args.debug_dir:
             debug = prepare_debug_directory(args.debug_dir)
         def prepare(image):
@@ -487,22 +358,14 @@ def main(argv=None):
             if args.viewport:
                 x, y, w, h = pixel_rectangle(image, args.viewport)
                 image = image.crop((x, y, x + w, y + h))
+                image.info.pop('hd2_encoded', None)
             if min(image.size) < 100:
                 raise ScanError("Image is too small for detection.")
             return image
 
         def recognize(image):
-            """Run detect on image with the configured mode, worker pool, cache, and deadline.
-
-            Forces selection mode when --selection-band is given.
-            """
-            band = pixel_rectangle(image, args.selection_band) if args.selection_band else None
-            pool = ThreadPoolExecutor(max_workers=args.workers, thread_name_prefix='hd2-icon') if args.workers > 1 else nullcontext(None)
-            with pool as executor:
-                return detect(image, "selection" if band else args.mode, band,
-                              executor=executor, cache=cache,
-                              deadline=start + args.budget_seconds,
-                              cancel_event=cancel_event)
+            return scan(image, Path(os.environ['HD2_CATALOG']), args.workers,
+                        max(.1, start + args.budget_seconds - time.monotonic()))
 
         def save_attempt(name, image, findings):
             """Persist one capture attempt's debug output under its backend name, if enabled."""
@@ -525,7 +388,7 @@ def main(argv=None):
         captured_at = datetime.now(timezone.utc).isoformat()
         report.update(source=source_info, size=im.size, captured_at=captured_at,
                       schema_version=1,
-                      workers=args.workers, cache=cache.info() if cache is not None else {"available": False})
+                      workers=args.workers)
         if debug:
             report["debug_directory"] = str(debug.resolve())
         if debug:
@@ -555,7 +418,7 @@ def main(argv=None):
                 print(f"  Debug files: {debug.resolve()}")
         return {"matched": 0, "partial": 3, "no_detections": 4}[report["status"]]
     except (CancelledError, ScanError, HostCommandError, OSError, ValueError,
-            subprocess.SubprocessError, cv2.error) as error:
+            subprocess.SubprocessError) as error:
         detail = str(error)
         report = {"schema_version": 1, "status": "error", "error": detail,
                   "rows": [], "warnings": []}

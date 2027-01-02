@@ -1,3 +1,5 @@
+> Historical documentation for the Python scanner. See the repository README for the standalone Go build.
+
 # StreamController verification, 2026-12-06
 
 - tested both local ZIPs built from `7200b6a0fe7689c5b35137596ab5f61f5d43a508` against upstream `e9eaa2e25ae8298342ca2c5adb94c87022c9244e`

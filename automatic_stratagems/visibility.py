@@ -17,6 +17,7 @@ def update_visibility(chooser, enabled, owner_id):
     public = {f'{owner_id}::{suffix}' for suffix in
               ('ScanStratagems', 'AutoStratagems', 'AutomaticStratagem')}
     required = public | {f'{owner_id}::TemporaryScanBack'}
+    public.add(f'{owner_id}::LiveHUD')
     legacy = f'{owner_id}::ScanSavedHUD'
     targets = []
     found = set()
@@ -26,7 +27,7 @@ def update_visibility(chooser, enabled, owner_id):
         raise ChooserCompatibilityError(str(error)) from error
     for row in rows:
         holder = getattr(row, 'action_holder', None)
-        if holder is not None and (holder.action_id in required or holder.action_id == legacy):
+        if holder is not None and (holder.action_id in public or holder.action_id in required or holder.action_id == legacy):
             if not callable(getattr(row, 'set_visible', None)):
                 raise ChooserCompatibilityError('Automatic action visibility is unsupported')
             targets.append((row, holder.action_id))

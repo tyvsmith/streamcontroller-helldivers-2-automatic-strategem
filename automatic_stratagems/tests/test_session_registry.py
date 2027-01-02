@@ -27,7 +27,7 @@ class SessionRegistryTests(unittest.TestCase):
 
     def setUp(self):
         self.plugin = types.SimpleNamespace(
-            root='/tmp/plugin', stratagems={'A': ['UP']}, generation='first', locale={})
+            root='/tmp/plugin', colors={'A': 'red'}, stratagems={'A': ['UP']}, generation='first', locale={})
         self.coordinator = types.SimpleNamespace(resources=self.plugin)
         self.deck = Deck()
 
@@ -139,13 +139,10 @@ class SessionRegistryTests(unittest.TestCase):
         registry.store = Mock()
         session = object()
         identity = dict(deck='deck-one', page='/tmp/HD2.json', group='HD2')
-        with patch.object(self.mod, 'catalog_colors',
-                          return_value={'A': 'red'}) as colors:
-            registry.write_state(identity, session)
-            self.plugin.locale = types.SimpleNamespace(get=lambda key: key.upper())
-            registry.write_state(identity, session)
+        registry.write_state(identity, session)
+        self.plugin.locale = types.SimpleNamespace(get=lambda key: key.upper())
+        registry.write_state(identity, session)
 
-        colors.assert_called_with('/tmp/plugin', self.plugin.stratagems, 'first')
         self.assertEqual(registry.store.save.call_args_list[0].args,
                          (identity, session, self.plugin.stratagems, {'A': 'red'}, {'A': None}))
         self.assertEqual(registry.store.save.call_args_list[1].args,

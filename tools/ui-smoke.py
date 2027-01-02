@@ -1,7 +1,7 @@
 """Exercise generated pages on StreamController's virtual deck and GTK main loop.
 
 Run in a dedicated D-Bus session with --nodevice=all, --devel, -b,
---skip-load-hardware-decks and --data from prepare-sandbox.py.
+--skip-load-hardware-decks and --data pointing to a disposable plugin installation.
 """
 import json
 import os
@@ -36,7 +36,7 @@ if os.environ.get('HD2_TRY_INTERACTIVE') == '1':
     streamcontroller.load()
     raise SystemExit
 source_page = data / 'pages/Virtual Deck Source.json'
-owners = ['net_jslay_helldivers_2', 'net_ty_helldivers_2_companion']
+owners = ['net_ty_helldivers_2_companion']
 plugins = [gl.plugin_manager.get_plugin_by_id(owner_id, include_disabled=False)
            for owner_id in owners]
 features = [plugin for plugin in plugins if hasattr(plugin, '_automatic_integration')]
@@ -55,7 +55,7 @@ def check_labels(slot, upstream):
     coordinator = slot.coordinator
     session = coordinator.session(slot)
     token = session.begin([slot.slot()])
-    assert session.finish(token, {'status': 'matched', 'rows': [{'id': 'Reinforce'}]},
+    assert session.finish(token, {'status': 'matched', 'rows': [{'id': 'ReinforcementBeacon'}]},
                           coordinator.resources.stratagems)
     settings = upstream.get_settings()
     try:
@@ -65,7 +65,7 @@ def check_labels(slot, upstream):
             expected = 'Reinforce' if visible else ''
             deadline = time.monotonic() + 3
             while (coordinator.resources.show_labels != visible or
-                   slot.labels.get('bottom', {}).get('text') != expected):
+                   slot.labels.get('center', {}).get('text') != expected):
                 if time.monotonic() >= deadline:
                     raise AssertionError((visible, coordinator.resources.show_labels, slot.labels))
                 GLib.MainContext.default().iteration(False)
@@ -90,14 +90,8 @@ def check():
             owner = plugin.get_plugin_id()
             integration = plugin._automatic_integration
             plugin.get_settings_area()
-            if integration.enable_row is not None:
-                integration.enable_row.set_active(True)
-                assert integration.coordinator.enabled and integration.settings_section.get_sensitive()
-                integration.settings_section.set_expanded(True)
-                integration.enable_row.set_active(False)
-                assert not integration.settings_section.get_expanded()
-                assert not integration.settings_section.get_sensitive()
-                integration.enable_row.set_active(True)
+            assert integration.setup_row is not None, "Scanner setup row missing"
+            assert integration.coordinator.enabled, integration.coordinator.compatibility_error
             # Cancel before any capture is requested. Returning to the source must keep working.
             opener = next(action for action in deck.active_page.get_all_actions()
                           if action.plugin_base is plugin)

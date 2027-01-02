@@ -1,3 +1,4 @@
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -12,16 +13,6 @@ from .action_test_support import ActionTestHarness
 
 
 class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
-    def test_automatic_stratagems_require_explicit_opt_in(self):
-        for settings in ({}, {'automatic_stratagems_enabled': False},
-                         {'automatic_stratagems_enabled': 'true'}):
-            self.plugin.get_settings = lambda: settings
-            self.assertFalse(self.coordinator.enabled)
-            with patch.object(self.mod.scan_lifecycle, 'Thread') as thread:
-                self.coordinator.start(self.action())
-                thread.assert_not_called()
-            self.assertFalse(self.coordinator.operation_lock.locked())
-
     def test_disabled_buttons_preserve_assignments_and_block_execution_and_clear(self):
         action = self.rendering_action(self.mod.AutomaticStratagem)
         session = self.coordinator.session(action)
@@ -29,8 +20,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         session.finish(token, {'status': 'matched', 'rows': [{'id': 'A'}]}, self.plugin.stratagems)
         action.displayed = (session.snapshot().revision, 1, 'A')
         action.on_key_down()
-        self.plugin.get_settings = lambda: {}
-        self.coordinator.settings_changed()
+        self.coordinator.disable_compatibility('unsupported')
         with patch.object(self.host, 'dispatch') as execute:
             action.on_key_short_up()
             execute.assert_not_called()
@@ -40,8 +30,6 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             button = self.rendering_action(cls)
             button.render()
             button.set_bottom_label.assert_called_with('Disabled')
-        self.plugin.get_settings = lambda: {'automatic_stratagems_enabled': True}
-        self.coordinator.settings_changed()
         self.assertEqual(session.snapshot().assignments[1], 'A')
 
     def test_disabling_scan_rejects_pending_result_and_worker_releases_lock(self):
@@ -50,16 +38,13 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         action.on_ready_called = True
         session = self.coordinator.session(action)
         with patch.object(self.mod.scan_lifecycle, 'Thread') as thread, \
-             patch.object(self.mod.scan_lifecycle, 'catalog_colors', return_value={}), \
              patch.object(self.mod.scan_lifecycle, 'run_scan', return_value={'status':'matched', 'rows':[{'id':'A'}]}), \
              patch.object(self.mod.scan_lifecycle.GLib, 'idle_add', side_effect=lambda f,*args:f(*args)):
             self.coordinator.start(action, replace=True)
             worker = thread.call_args.kwargs['target']
             self.assertTrue(self.coordinator.operation_lock.locked())
-            self.plugin.get_settings = lambda: {}
-            self.coordinator.settings_changed()
+            self.coordinator.disable_compatibility('unsupported')
             self.assertTrue(self.coordinator.operation_lock.locked())
-            self.plugin.get_settings = lambda: {'automatic_stratagems_enabled': True}
             worker()
         self.assertFalse(self.coordinator.operation_lock.locked())
         self.assertNotIn('A', session.snapshot().assignments.values())
@@ -76,13 +61,17 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.assertFalse(s.finish(token,{'status':'matched','rows':[{'id':'A'}]},self.plugin.stratagems))
 
     def test_busy_input_does_not_launch_scanner(self):
-        a=self.action(); other=self.action(); self.coordinator.operation_lock.acquire()
+        a, other = self.action(), self.action()
+        session = self.coordinator.session(a)
+        before = session.snapshot()
+        self.coordinator.operation_lock.acquire()
         with patch.object(self.mod.scan_lifecycle,'Thread') as thread:
             self.coordinator.start(a)
             thread.assert_not_called()
         a.show_error.assert_called_once_with(duration=3)
         other.show_error.assert_not_called()
         self.coordinator.operation_lock.release()
+        self.assertEqual(session.snapshot(), before)
 
     def test_active_session_rejection_marks_only_initiator_busy(self):
         action = self.action()
@@ -195,8 +184,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
                 while time.monotonic() < deadline and not child_pid.exists():
                     time.sleep(.01)
                 self.assertTrue(child_pid.exists())
-                self.plugin.get_settings = lambda: {}
-                self.coordinator.settings_changed()
+                self.coordinator.disable_compatibility('unsupported')
                 self.wait_for_input_release()
             pid = int(child_pid.read_text())
             self.assertFalse(Path(f'/proc/{pid}').exists())
@@ -266,8 +254,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             setup.start()
             self.assertTrue(entered.wait(3))
             self.assertIn(self.coordinator.context(action), self.coordinator.active_scans)
-            self.plugin.get_settings = lambda: {}
-            self.coordinator.settings_changed()
+            self.coordinator.disable_compatibility('unsupported')
             resume.set()
             setup.join(3)
         self.assertFalse(setup.is_alive())
@@ -308,7 +295,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         scanner_thread.start.assert_not_called()
         self.assertFalse(self.coordinator.operation_lock.locked())
 
-    def test_disable_after_worker_exit_rejects_queued_completion_after_reenable(self):
+    def test_disable_after_worker_exit_rejects_queued_completion(self):
         action = self.rendering_action(self.mod.AutomaticStratagem)
         action.on_ready_called = True
         self.coordinator.actions.add(action)
@@ -320,10 +307,7 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
             self.coordinator.start(action, replace=True)
             self.wait_for_input_release()
         self.assertEqual(self.coordinator.active_scans, {})
-        self.plugin.get_settings = lambda: {}
-        self.coordinator.settings_changed()
-        self.plugin.get_settings = lambda: {'automatic_stratagems_enabled': True}
-        self.coordinator.settings_changed()
+        self.coordinator.disable_compatibility('unsupported')
         callback, args = queued.pop()
         callback(*args)
         self.assertNotIn('A', self.coordinator.session(action).snapshot().assignments.values())
@@ -488,64 +472,12 @@ class ActionLifecycleTests(ActionTestHarness, unittest.TestCase):
         self.assertEqual(action._scan_attempt.status, 'failed')
 
 
-    def test_a_setup_failure_prepares_the_scanner_runtime_and_asks_for_a_retry(self):
-        action = self.action()
-        slot = self.rendering_action(self.mod.AutomaticStratagem)
-        self.coordinator.actions.add(slot)
-        prepared = {'state': 'installed', 'profile': 'native', 'error': None}
-
-        with patch.object(self.mod.scan_lifecycle.runtime_preparation, 'ensure_scanner_runtime',
-                          return_value=prepared) as ensure:
-            self.synchronous_scan(
-                action,
-                error=self.mod.scan_lifecycle.ScanSetupError('Scanner Python is missing'))
-
-        ensure.assert_called_once_with(
-            self.plugin.PATH, {'automatic_stratagems_enabled': True}, config=self.host.config)
-        message = self.coordinator.session(action).snapshot().message
-        self.assertIn('prepared', message)
-        self.assertIn('again', message)
-
-    def test_a_setup_failure_reports_a_failed_preparation(self):
-        action = self.action()
-        slot = self.rendering_action(self.mod.AutomaticStratagem)
-        self.coordinator.actions.add(slot)
-        prepared = {'state': 'error', 'profile': 'flatpak',
-                    'error': 'Cannot download scanner runtime source'}
-
-        with patch.object(self.mod.scan_lifecycle.runtime_preparation, 'ensure_scanner_runtime',
-                          return_value=prepared):
-            self.synchronous_scan(
-                action, error=self.mod.scan_lifecycle.ScanSetupError('runtime is absent'))
-
-        self.assertIn('Cannot download scanner runtime source',
-                      self.coordinator.session(action).snapshot().message)
-
-    def test_a_setup_failure_keeps_its_own_error_when_the_runtime_is_ready(self):
-        action = self.action()
-        slot = self.rendering_action(self.mod.AutomaticStratagem)
-        self.coordinator.actions.add(slot)
-        prepared = {'state': 'ready', 'profile': 'flatpak', 'error': None}
-
-        with patch.object(self.mod.scan_lifecycle.runtime_preparation, 'ensure_scanner_runtime',
-                          return_value=prepared):
-            self.synchronous_scan(
-                action,
-                error=self.mod.scan_lifecycle.ScanSetupError(
-                    'Capture prerequisites are unavailable'))
-
-        self.assertEqual(self.coordinator.session(action).snapshot().message,
-                         'Capture prerequisites are unavailable')
-
-    def test_an_ordinary_scan_failure_does_not_prepare_the_scanner_runtime(self):
+    def test_an_ordinary_scan_failure_reports_the_scanner_error(self):
         action = self.action()
         slot = self.rendering_action(self.mod.AutomaticStratagem)
         self.coordinator.actions.add(slot)
 
-        with patch.object(self.mod.scan_lifecycle.runtime_preparation, 'ensure_scanner_runtime') as ensure:
-            self.synchronous_scan(action, error=RuntimeError('scanner crashed'))
-
-        ensure.assert_not_called()
+        self.synchronous_scan(action, error=RuntimeError('scanner crashed'))
         self.assertEqual(self.coordinator.session(action).snapshot().message,
                          'scanner crashed')
 
@@ -575,7 +507,7 @@ class ActionEntryExitTests(ActionTestHarness, unittest.TestCase):
 
     def test_tapping_an_empty_slot_while_disabled_does_nothing(self):
         action, _ = self.pressed_slot()
-        self.plugin_settings['automatic_stratagems_enabled'] = False
+        self.coordinator.disable_compatibility('unsupported')
         with patch.object(self.coordinator, 'start') as start:
             action.on_key_short_up()
         start.assert_not_called()
@@ -594,13 +526,19 @@ class ActionEntryExitTests(ActionTestHarness, unittest.TestCase):
         action.on_key_down()
         return action
 
-    def test_a_page_opener_with_a_cached_page_opens_it_without_scanning(self):
-        action = self.page_opener()
-        with patch.object(self.coordinator, 'open_cached_page', return_value=True), \
-             patch.object(self.coordinator, 'start') as start:
-            action.on_key_short_up()
-        start.assert_not_called()
-        action.show_error.assert_not_called()
+    def test_page_opener_scans_only_on_cache_miss(self):
+        for cached in (True, False):
+            action = self.page_opener()
+            with self.subTest(cached=cached), \
+                 patch.object(self.coordinator, 'open_cached_page', return_value=cached) as open_page, \
+                 patch.object(self.coordinator, 'start') as start:
+                action.on_key_short_up()
+                open_page.assert_called_once_with(action)
+                if cached:
+                    start.assert_not_called()
+                else:
+                    start.assert_called_once_with(action, replace=True)
+                action.show_error.assert_not_called()
 
     def test_a_page_opener_whose_cache_cannot_open_is_marked_without_scanning(self):
         action = self.page_opener()
@@ -634,6 +572,87 @@ class ActionSlotCapacityTests(ActionTestHarness, unittest.TestCase):
         scanner = self.action()
         scanner.get_settings.return_value = {'capture_backend': 'gamescope'}
         return session, scanner
+
+    def test_live_mission_additions_only_fill_visible_compatible_vacancies(self):
+        self.temporary_setup()
+        self.plugin.stratagems.update(BomberNuke=['UP'], BomberRearm=['DOWN'], Hellbomb=['LEFT'])
+        self.colors.update(A='blue', BomberNuke='red', BomberRearm='red', Hellbomb='yellow')
+        mission = frozenset({'Hellbomb', 'ReinforcementBeacon', 'AmmoRack', 'SOSBeacon'})
+        self.plugin.stratagems.update(dict.fromkeys(mission, ['LEFT']))
+        self.colors.update(dict.fromkeys(mission, 'yellow'))
+        self.coordinator.resources = replace(self.coordinator.resources, mission=mission)
+        filters = {1: 'any', 2: 'red', 3: 'yellow', 4: 'blue', 5: 'yellow'}
+        actions = []
+        for slot, color in filters.items():
+            action = self.page_automatic_action((0, slot), {'slot': slot, 'color_filter': color})
+            action.on_ready_called = True
+            action.get_is_present = lambda slot=slot: slot != 3
+            self.coordinator.actions.add(action)
+            actions.append(action)
+        session = self.coordinator.session(actions[0])
+        token = session.begin(filters)
+        session.finish(token, {'status': 'matched', 'rows': [{'id': 'BomberNuke'}]},
+                       self.plugin.stratagems, self.colors)
+        self.assertEqual(dict(session.snapshot().assignments),
+                         {1: 'BomberRearm', 2: 'BomberNuke', 3: None, 4: None, 5: None})
+        observe = self.coordinator.observe_mission
+        with self.coordinator.operation_lock:
+            self.assertFalse(observe(self.page, ['Hellbomb']))
+            self.assertFalse(self.coordinator.reset_mission(self.page))
+        self.assertTrue(observe(self.page, ['Hellbomb', 'Hellbomb', 'Unknown']))
+        self.assertFalse(observe(self.page, ['Hellbomb']))
+        actions[-1].render.assert_called_once()
+        saved = self.coordinator.store.load(self.coordinator.identity(actions[0]), self.plugin.stratagems)
+        self.assertEqual(dict(saved.snapshot().assignments),
+                         {1: 'BomberRearm', 2: 'BomberNuke', 3: None, 4: None, 5: 'Hellbomb'})
+        reset = self.coordinator.reset_mission
+        self.assertTrue(reset(self.page))
+        self.assertEqual(dict(session.snapshot().assignments),
+                         {1: 'BomberRearm', 2: 'BomberNuke', 3: None, 4: None, 5: None})
+        self.assertTrue(observe(self.page, ['SOSBeacon', 'Hellbomb', 'AmmoRack', 'ReinforcementBeacon']))
+        self.assertEqual(session.snapshot().assignments[5], 'ReinforcementBeacon')
+        # Neither a normal nor a replacing mission scan can give Reinforce's slot to Hellbomb.
+        visible = {k: v for k, v in filters.items() if k != 3}
+        for replacing in (False, True):
+            token = session.begin(visible, replace=replacing)
+            session.finish(token, {'status': 'matched', 'mode': 'mission',
+                                   'rows': [{'id': 'BomberNuke'}, {'id': 'Hellbomb'},
+                                            {'id': 'BomberRearm'}]},
+                           self.plugin.stratagems, self.colors, mission)
+            self.assertEqual(session.snapshot().assignments[5], 'ReinforcementBeacon')
+        session.finish(session.begin(visible), {'status': 'matched', 'mode': 'selection',
+                                                 'rows': [{'id': 'A'}, {'id': 'AmmoRack'}]},
+                       self.plugin.stratagems, self.colors, mission)
+        self.assertNotIn('ReinforcementBeacon', session.snapshot().assignments.values())
+        self.assertNotIn('BomberRearm', session.snapshot().assignments.values())
+        self.assertTrue(reset(self.page))
+        self.assertEqual(session.snapshot().assignments[5], 'AmmoRack')
+        self.assertFalse(observe(self.page, ['AmmoRack']))
+        self.assertTrue(reset(self.page))
+        self.assertIsNone(session.snapshot().assignments[5])
+        # A new lobby restores equipment, but neither objective variant carries over.
+        frv, extended = 'FRV_Flamethrower', 'FRV_Flamethrower_Extended'
+        mission = mission | {extended, 'CarryData', 'CyborgCarryData'}
+        self.plugin.stratagems.update(dict.fromkeys([frv, extended, 'CarryData', 'CyborgCarryData'], ['UP']))
+        self.colors.update({frv: 'blue', extended: 'blue', 'CarryData': 'yellow', 'CyborgCarryData': 'yellow'})
+        self.coordinator.resources = replace(self.coordinator.resources, mission=mission)
+        session.finish(session.begin(visible, replace=True),
+                       {'status': 'matched', 'mode': 'mission', 'rows': [{'id': frv}, {'id': 'CarryData'}]},
+                       self.plugin.stratagems, self.colors, mission)
+        self.assertTrue(observe(self.page, [extended, 'CyborgCarryData'],
+                                {frv: extended, 'CarryData': 'CyborgCarryData'}))
+        self.assertEqual(session.snapshot().assignments[4], extended)
+        self.assertEqual(session.snapshot().assignments[5], 'CyborgCarryData')
+        reset(self.page)
+        self.assertEqual(session.snapshot().assignments[4], frv)
+        self.assertIsNone(session.snapshot().assignments[5])
+        self.assertTrue(observe(self.page, ['CarryData']))
+        self.assertEqual(session.snapshot().assignments[5], 'CarryData')
+        reset(self.page)
+        self.assertIsNone(session.snapshot().assignments[5])
+        self.coordinator.clear(actions[0])
+        self.assertFalse(observe(self.page, ['Hellbomb']))
+        self.assertFalse(any(session.snapshot().assignments.values()))
 
     def test_overflow_fills_present_slots_keeps_hidden_ones_and_fails(self):
         session, scanner = self.slots(True, False)

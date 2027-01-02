@@ -8,7 +8,7 @@ from loguru import logger as log
 from src.backend.PluginManager.InputBases import KeyAction
 
 from .capture_source import CAPTURE_BACKENDS, normalize_capture_backend
-from .host import FeatureUnavailable, feature_enabled
+from .host import FeatureUnavailable
 from . import generated_page_flow
 from .generated_page_flow import (
     capture_backend, image_page_settings as _image_page_settings,
@@ -25,7 +25,7 @@ from .slot_reconciliation import (
     resolved_layout as _resolved_layout,
     settings_color_filter as _settings_color_filter,
 )
-from .scan_artwork import badged_icon
+from .scan_artwork import badge, badged_icon, hud_icon
 from .loading_animation import LoadingAnimation
 
 
@@ -87,9 +87,7 @@ class ScanCoordinator:
 
     @property
     def enabled(self):
-        return (not self.closed
-                and self.compatibility_error is None
-                and feature_enabled(self.host.config, self.plugin.get_settings()))
+        return not self.closed and self.compatibility_error is None
 
     def _attached_actions(self):
         actions = list(self.actions)
@@ -128,14 +126,6 @@ class ScanCoordinator:
             return False
         return ScanOperation.action_presentation_is_active(
             action, context, clear_stale=True)
-
-    def settings_changed(self):
-        if not self.enabled:
-            self.cancel_all()
-        for action in self._attached_actions():
-            action._pressed = None
-            if action.get_is_present():
-                action.show()
 
     def screenshot_settings_changed(self):
         """Cancel scans and retire caches bound to the old global source."""
@@ -235,7 +225,8 @@ class ScanCoordinator:
                     and view.generation != previous.generation))
         redraw = changed or self.resource_error != error or (
             previous is not None and view is not None
-            and previous.show_labels != view.show_labels)
+            and (previous.show_labels != view.show_labels
+                 or previous.catalog_stamp != view.catalog_stamp))
         if changed:
             self.cancel_all()
             self.sessions.clear()
@@ -245,7 +236,8 @@ class ScanCoordinator:
         if redraw:
             for action in self._attached_actions():
                 try:
-                    action._pressed = None
+                    if changed:
+                        action._pressed = None
                     action.displayed = None
                     if action.get_is_present():
                         action.show()
@@ -277,20 +269,74 @@ class ScanCoordinator:
             view = None
         if (view is not None and self.resources is not None
                 and view.generation == self.resources.generation):
-            if self.resources.show_labels != view.show_labels:
+            if (self.resources.show_labels != view.show_labels
+                    or self.resources.catalog_stamp != view.catalog_stamp):
                 self.schedule_resource_refresh()
             return view
         self.schedule_resource_refresh()
         if action is not None:
+            log.warning('Action unavailable: {}', 'catalog missing' if view is None else 'catalog changing')
             self.show_action_error(action)
         return None
 
-    def dispatch(self, key, view, guard):
+    def reset_mission(self, page):
+        """Retry on the next loadout frame if input or a scan is active."""
+        view = self.resources
+        if not self.enabled or view is None or self.operation_lock.locked():
+            return False
+        actions = [a for a in self._attached_actions()
+                   if isinstance(a, AutomaticStratagem) and a.page is page]
+        if any(getattr(a, '_pressed', None) for a in actions):
+            return False
+        for context in {self.context(a) for a in actions}:
+            session = self.session_for(context)
+            if session.snapshot().status == 'scanning':
+                return False
+            if session.reset_mission(view.mission, view.stratagems):
+                self.persist_context(context, session)
+                self.redraw(context)
+        return True
+
+    def observe_mission(self, page, ids, variants=None):
+        """Yield to input. The session lock protects additions to vacant slots."""
+        view = self.resources
+        if not self.enabled or view is None or self.operation_lock.locked():
+            return False
+        groups = {}
+        for action in self._attached_actions():
+            if (isinstance(action, AutomaticStratagem) and action.page is page
+                    and action.get_is_present()):
+                groups.setdefault(self.context(action), []).append(action)
+        ids = tuple(ids)
+        changed = False
+        for context, actions in groups.items():
+            if any(getattr(action, '_pressed', None) for action in actions):
+                continue
+            filters = {a.slot(): a.color_filter() for a in actions}
+            if None in filters or len(filters) != len(actions):
+                continue
+            session = self.session_for(context)
+            if session.observe_mission(filters, ids, view.stratagems, view.colors,
+                                       view.mission, variants):
+                self.persist_context(context, session)
+                self.redraw(context)
+                changed = True
+        return changed
+
+    def dispatch(self, key, view, guard, page=None):
         if not self.operation_lock.acquire(blocking=False):
             return False
         try:
             sequence = view.stratagems.get(key)
-            return bool(sequence and guard() and self.host.dispatch(key, sequence))
+            if not sequence or not guard():
+                return False
+            live = getattr(self.plugin, 'live', None)
+            if live is not None and page is not None and live.page is page:
+                try:
+                    return self.host.dispatch(key, sequence, menu_open=live.menu_open())
+                finally:
+                    live.input_finished()
+            return self.host.dispatch(key, sequence)
         finally:
             self.operation_lock.release()
 
@@ -644,6 +690,25 @@ class AutomaticStratagem(ScanActionBase):
         return (not self.has_custom_user_asset() and self.has_image_control()
                 and all(self.has_label_controls()))
 
+    def assignment_icon(self, key, stale, level, count, effect):
+        view = self.coordinator.resources
+        path = str(Path(view.root) / 'icons' / (key + '.png'))
+        if view.artwork is not None:
+            size = self.deck_controller.get_key_image_size() or (72, 72)
+            icon = hud_icon(view, key, size, level, count, effect)
+            self.set_media(image=badge(icon) if stale else icon, size=1.0)
+        elif stale:
+            self.set_media(image=badged_icon(path, view.generation).copy())
+        else:
+            self.set_media(media_path=path)
+        self._level = level, count, effect
+
+    def status_label(self, key, status):
+        view = self.coordinator.resources
+        label = view.locale.get(f'actions.{key}.labels.center', '') if view.show_labels else ''
+        self.set_center_label(status or label)
+        self._status = status
+
     def render(self):
         if not self.coordinator.enabled or not self.coordinator.loading(self):
             self.stop_loading_animation()
@@ -660,9 +725,25 @@ class AutomaticStratagem(ScanActionBase):
         session = self.coordinator.session(self)
         snapshot = session.snapshot()
         key = snapshot.assignments.get(slot)
+        live = getattr(self.plugin_base, 'live', None)
+        active = live is not None and live.page is self.page
+        arrival = live.arrivals.get(key) if active else None
+        level = live.levels.get(key) if active else None
+        count = (live.charges or {}).get(key) if active else None
+        warning = live.warning(key) if active and key else ''
+        status = warning or (f'IN {arrival}s' if arrival else '')
+        effect = live.effect(warning) if warning else None
+        if arrival is not None:
+            level = 0
         shown = snapshot.revision, slot, key
         loading = self.coordinator.loading(self)
         if self.displayed == shown and getattr(self, '_displayed_loading', None) == loading:
+            if (key and not loading and self.coordinator.resources is not None
+                    and getattr(self, "_level", None) != (level, count, effect)):
+                self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level, count, effect)
+            if (key and not loading and self.coordinator.resources is not None
+                    and getattr(self, '_status', None) != status):
+                self.status_label(key, status)
             return
         self.displayed = None
         self._displayed_loading = loading
@@ -674,14 +755,11 @@ class AutomaticStratagem(ScanActionBase):
                          'AUTO', slot_label, 'See setup', center_size=28)
         elif key:
             view = self.coordinator.resources
-            path = str(Path(view.root) / 'assets/icons' / (key + '.png'))
-            if slot in snapshot.unconfirmed_slots:
-                self.set_media(image=badged_icon(path, view.generation).copy())
-            else:
-                self.set_media(media_path=path)
-            for position in ('top', 'center', 'bottom'):
+            self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level, count, effect)
+            for position in ('top', 'bottom'):
                 label = view.locale.get(f'actions.{key}.labels.{position}', '') if view.show_labels else ''
                 getattr(self, f'set_{position}_label')(label)
+            self.status_label(key, status)
             self.set_background_color([0, 0, 0, 255])
         else:
             label = ('Unknown' if slot in snapshot.unknown_slots else
@@ -762,7 +840,7 @@ class AutomaticStratagem(ScanActionBase):
                     and current.assignments.get(slot) == key
                     and self.displayed == (current.revision, slot, key))
 
-        dispatched = self.coordinator.dispatch(key, view, still_current)
+        dispatched = self.coordinator.dispatch(key, view, still_current, self.page)
         if not dispatched and still_current():
             # A reload may have raced the adapter's final native-action lookup.
             self.coordinator.current_resources()

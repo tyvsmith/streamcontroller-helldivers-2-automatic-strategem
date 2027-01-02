@@ -6,15 +6,16 @@ from .action_test_support import ActionTestHarness
 
 
 class ResourceLifecycleTests(ActionTestHarness, TestCase):
-    def test_replaced_catalog_or_missing_dependency_discards_queued_report(self):
-        for failure in (False, True):
-            with self.subTest(dependency_lost=failure):
+    def test_queued_report_survives_only_compatible_catalog_changes(self):
+        for change in ('replacement', 'missing', 'addition'):
+            with self.subTest(change=change):
                 action = self.rendering_action(self.mod.AutomaticStratagem)
                 action.on_ready_called = True
                 action.show_error = Mock()
                 self.coordinator.actions.add(action)
                 queued = []
-                report = {'status': 'matched', 'rows': [{'id': 'A'}]}
+                key = 'New' if change == 'addition' else 'A'
+                report = {'status': 'matched', 'rows': [{'id': key}]}
                 with patch.object(self.mod.scan_lifecycle, 'run_scan', return_value=report), \
                      patch.object(self.mod.scan_lifecycle.GLib, 'idle_add',
                                   side_effect=lambda cb, *args: queued.append((cb, args))):
@@ -24,11 +25,16 @@ class ResourceLifecycleTests(ActionTestHarness, TestCase):
                     complete, args = queued.pop()
                     view = self.coordinator.host.refresh_resources()
                     changed = replace(view, generation=object())
+                    if change == 'addition':
+                        changed = replace(view, catalog_stamp=object(),
+                                          stratagems={**view.stratagems, 'New': ('DOWN',)})
+                        self.coordinator.replace_resources(changed, None)
+                    error = self.mod.FeatureUnavailable('Install HELLDIVERS 2') if change == 'missing' else None
                     with patch.object(self.coordinator.host, 'refresh_resources',
-                                      return_value=changed,
-                                      side_effect=self.mod.FeatureUnavailable('Install HELLDIVERS 2') if failure else None):
+                                      return_value=changed, side_effect=error):
                         complete(*args)
-                self.assertNotIn('A', self.coordinator.session(action).snapshot().assignments.values())
+                assigned = self.coordinator.session(action).snapshot().assignments.get(1)
+                self.assertEqual(assigned, 'New' if change == 'addition' else None)
                 self.assertNotEqual(self.coordinator.session(action).snapshot().status, 'scanning')
                 self.coordinator.actions.discard(action)
 

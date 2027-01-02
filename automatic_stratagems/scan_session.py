@@ -11,6 +11,42 @@ from typing import Mapping
 SLOT_COLORS = ('any', 'red', 'blue', 'green', 'yellow')
 
 
+REINFORCE = 'ReinforcementBeacon'
+REARMS = ('EagleRearm', 'BomberRearm')
+
+
+VARIANT_PAIRS = {
+    'CarryData': 'CyborgCarryData',
+    'FRV_Flamethrower': 'FRV_Flamethrower_Extended',
+}
+
+
+def _mission_priority(key):
+    if key == REINFORCE:
+        return 1
+    if key == 'AmmoRack':
+        return 2
+    if key in REARMS:
+        return 3
+    return 5 if key == 'SOSBeacon' else 4
+
+
+def _rearm_ids(ids):
+    return [family + 'Rearm' for family in ('Eagle', 'Bomber')
+            if any(key and key.startswith(family) and key != family + 'Rearm' for key in ids)]
+
+
+def _fill_empty(assignments, filters, pending, colors, blocked=()):
+    # Reserve constrained slots before unrestricted ones, in numeric order.
+    for slot in sorted(filters, key=lambda slot: (filters[slot] == 'any', slot)):
+        if assignments.get(slot) is not None or slot in blocked:
+            continue
+        key = next((key for key in pending if filters[slot] in ('any', colors.get(key))), None)
+        if key is not None:
+            assignments[slot] = key
+            pending.remove(key)
+
+
 @dataclass(frozen=True)
 class ScanSnapshot:
     assignments: Mapping[int, str | None]
@@ -38,6 +74,7 @@ class ScanSession:
         self._last_report = None
         self._transient = None
         self._scan_slots = frozenset()
+        self._selection_ids = frozenset()
         self._snapshot = ScanSnapshot(MappingProxyType({}))
 
     def snapshot(self) -> ScanSnapshot:
@@ -104,6 +141,7 @@ class ScanSession:
                 message = 'Restored assignments; previous scan interrupted' if status == 'partial' else 'No scan yet'
             if unknown and status == 'ready':
                 status = 'partial'
+            self._selection_ids = frozenset()
             self._last_report = deepcopy(data.get('last_report'))
             self._serial = data['scan_number']
             self._active = None
@@ -223,7 +261,8 @@ class ScanSession:
                 unknown=len(unknown), overflow=0)
             return True
 
-    def finish(self, token: int, report: Mapping, catalog: Mapping, colors: Mapping = None) -> bool:
+    def finish(self, token: int, report: Mapping, catalog: Mapping, colors: Mapping = None,
+               mission=frozenset()) -> bool:
         with self._lock:
             if self._active is None or token != self._active:
                 return False
@@ -240,9 +279,11 @@ class ScanSession:
             detected = []
             recognized = set()
             unknown = 0
+            unknown_choices = []
             for row in rows:
                 key = row.get('id') if isinstance(row, Mapping) else None
                 if not isinstance(key, str) or key not in catalog:
+                    unknown_choices.append(row.get('candidates', []) if isinstance(row, Mapping) else [])
                     detected.append(None)
                     unknown += 1
                 elif key not in recognized:
@@ -254,29 +295,34 @@ class ScanSession:
             def accepts(slot, key):
                 return self._filters[slot] == 'any' or self._filters[slot] == colors.get(key)
 
+            rearm = [key for key in _rearm_ids(recognized) if key in catalog]
             # Kept slots sit outside the scan: unchanged, but their IDs are placed.
             kept = {slot: key for slot, key in self._snapshot.assignments.items()
                     if slot not in self._scan_slots}
             previous = {slot: key for slot, key in self._snapshot.assignments.items()
                         if slot in self._scan_slots}
-            assignments = {slot: (key if not self._snapshot.replacing
-                                   and key in catalog and accepts(slot, key) else None)
+            selection = report.get('mode') == 'selection'
+            # A missed row in a replacement scan must not remove Reinforce.
+            assignments = {slot: key if key in catalog and accepts(slot, key)
+                           and (not self._snapshot.replacing or key == REINFORCE) else None
                            for slot, key in previous.items()}
+            if selection and status == 'matched' and recognized:
+                for slot, key in assignments.items():
+                    if (key in mission or key in REARMS) and key not in recognized and key not in rearm:
+                        assignments[slot] = None
             surviving = {key for key in (*assignments.values(), *kept.values())
                          if key is not None}
             unconfirmed = {slot for slot, key in assignments.items()
-                           if key is not None and key not in recognized}
+                           if key is not None and key not in recognized and key != REINFORCE}
             unconfirmed_since = {slot: self._unconfirmed_since.get(slot, token)
                                  for slot in unconfirmed}
             pending = [key for key in detected if key is not None and key not in surviving]
-            # Reserve constrained slots before unrestricted ones; keep numeric order.
-            vacancies = sorted((slot for slot, key in assignments.items() if key is None),
-                               key=lambda slot: (self._filters[slot] == 'any', slot))
-            for slot in vacancies:
-                key = next((key for key in pending if accepts(slot, key)), None)
-                if key is not None:
-                    assignments[slot] = key
-                    pending.remove(key)
+            filters = {slot: self._filters[slot] for slot in assignments}
+            # Keep HUD order when every new item has an unrestricted vacancy.
+            free = sum(key is None and filters[slot] == 'any' for slot, key in assignments.items())
+            if mission and len(pending) > free:
+                pending.sort(key=lambda key: _mission_priority(key) if key in mission or key in REARMS else 0)
+            _fill_empty(assignments, filters, pending, colors)
             # Give every new item a same-color opportunity before cross-color eviction.
             for same_color in (True, False):
                 for key in pending[:]:
@@ -298,6 +344,17 @@ class ScanSession:
                          if key is None and self._filters[slot] == 'any']
             rebuilding = self._snapshot.replacing or not any(previous.values())
             unknown_slots = set(available[:unknown]) if rebuilding else set()
+            if rebuilding and any(unknown_choices):
+                self._last_report['ambiguous'] = {
+                    str(slot): options for slot, options in zip(available, unknown_choices)
+                    if options and isinstance(options, list)}
+            # Rearms are optional shortcuts. Never displace an observed tile for one.
+            for slot in list(unconfirmed):
+                if assignments[slot] in rearm:
+                    unconfirmed.remove(slot)
+                    del unconfirmed_since[slot]
+            extras = [key for key in rearm if key not in assignments.values() and key not in kept.values()]
+            _fill_empty(assignments, filters, extras, colors, unknown_slots)
             # Recognized IDs left without an accepting slot did not fit; what fit stays.
             overflow = len(pending)
             if overflow:
@@ -311,6 +368,8 @@ class ScanSession:
             kept_unknown = self._snapshot.unknown_slots.intersection(kept)
             kept_unconfirmed = self._snapshot.unconfirmed_slots.intersection(kept)
 
+            # A delayed live loadout confirmation must not remove the new scan's own rows.
+            self._selection_ids = frozenset(recognized) if selection else frozenset()
             self._active = None
             self._unconfirmed_since = {
                 **{slot: age for slot, age in self._unconfirmed_since.items()
@@ -323,6 +382,69 @@ class ScanSession:
                 status=result, message=message,
                 recognized=len(recognized), unknown=unknown, overflow=overflow,
                 last_scan_at=datetime.now(timezone.utc).isoformat())
+            return True
+
+    def reset_mission(self, mission, catalog):
+        """Forget contextual bindings only after a confirmed transition to loadout."""
+        with self._lock:
+            snapshot = self._snapshot
+            removed = {slot for slot, key in snapshot.assignments.items()
+                       if key in mission and key not in REARMS and key not in self._selection_ids}
+            if self._active is not None or not removed:
+                return False
+            assignments = dict(snapshot.assignments)
+            defaults = {alt: key for key, alt in VARIANT_PAIRS.items()
+                        if key in catalog and key not in mission}
+            for slot in sorted(removed):
+                default = defaults.get(assignments[slot])
+                assignments[slot] = default if default not in assignments.values() else None
+                self._unconfirmed_since.pop(slot, None)
+            self._publish(assignments=MappingProxyType(assignments),
+                          unconfirmed_slots=snapshot.unconfirmed_slots - removed)
+            return True
+
+    def observe_mission(self, filters, ids, catalog, colors, mission, variants=None):
+        """Add live shortcuts without changing the last scan or moving any binding."""
+        with self._lock:
+            if self._active is not None:
+                return False
+            self._selection_ids = frozenset()
+            snapshot = self._snapshot
+            if snapshot.status == 'idle' or snapshot.last_scan_at is None:
+                return False
+            assignments = dict(snapshot.assignments)
+            # A resolved variant replaces its sibling even when the group is full.
+            blocked = set()
+            for slot, previous in assignments.items():
+                current = (variants or {}).get(previous)
+                if current is None:
+                    continue
+                blocked.add(current)
+                if (slot in filters and current in catalog and current not in assignments.values()
+                        and filters[slot] in ('any', colors.get(current))):
+                    assignments[slot] = current
+            confirmed = [assignments.get(slot) for slot in filters
+                         if slot not in snapshot.unconfirmed_slots]
+            pending = [key for key in dict.fromkeys([*ids, *_rearm_ids(confirmed)])
+                       if key in catalog and key not in blocked and key not in assignments.values()]
+            pending.sort(key=_mission_priority)
+            unknown = set(snapshot.unknown_slots)
+            # Only resolve an unknown with one of its own arrow-confirmed candidates.
+            for slot in sorted(snapshot.unknown_slots.intersection(filters)):
+                options = (self._last_report or {}).get('ambiguous', {}).get(str(slot), [])
+                matches = [key for key in pending if key in ids and key in options
+                           and filters[slot] in ('any', colors.get(key))]
+                if len(matches) == 1:
+                    assignments[slot] = matches[0]
+                    pending.remove(matches[0])
+                    unknown.remove(slot)
+            pending = [key for key in pending if key in mission or key in REARMS]
+            _fill_empty(assignments, filters, pending, colors, unknown)
+            if assignments == snapshot.assignments:
+                return False
+            self._filters.update({slot: color for slot, color in filters.items()
+                                  if assignments.get(slot) != snapshot.assignments.get(slot)})
+            self._publish(assignments=MappingProxyType(assignments), unknown_slots=frozenset(unknown))
             return True
 
     def _finish_failure(self, error: str):
@@ -352,6 +474,7 @@ class ScanSession:
             self._active = None
             self._transient = None
             self._last_report = None
+            self._selection_ids = frozenset()
             self._unconfirmed_since = {}
             self._publish(
                 assignments=MappingProxyType(dict.fromkeys(self._snapshot.assignments)),

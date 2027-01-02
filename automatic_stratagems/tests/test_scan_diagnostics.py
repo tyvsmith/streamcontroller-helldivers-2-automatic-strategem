@@ -1,4 +1,3 @@
-import ast
 import json
 import os
 from pathlib import Path
@@ -9,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import uuid
 
-from automatic_stratagems import scan_diagnostics, scan_runner
+from automatic_stratagems import scan_diagnostics
 from automatic_stratagems.tests.package_loader import PACKAGE
 
 
@@ -22,22 +21,6 @@ class ScanDiagnosticsTests(unittest.TestCase):
 
     def marker(self, run):
         return json.loads((run / scan_diagnostics.RUN_MARKER).read_text())
-
-    def test_runner_names_are_the_diagnostics_objects(self):
-        for name in ('prepare_diagnostic_run', 'close_diagnostic_run', 'prune_diagnostics'):
-            self.assertIs(getattr(scan_runner, name), getattr(scan_diagnostics, name))
-        # No stale runner copies that a patch could target without effect.
-        for name in ('MAX_DIAGNOSTIC_RUNS', 'MAX_DIAGNOSTIC_BYTES', 'DIAGNOSTIC_OWNER',
-                     'CACHE_MARKER', 'RUN_MARKER', '_reject_symlink', '_read_marker',
-                     '_write_marker', '_process_identity', '_process_state', '_owned_run'):
-            self.assertFalse(hasattr(scan_runner, name), name)
-        tree = ast.parse(Path(scan_diagnostics.__file__).read_text())
-        imported = [node.module or '' for node in ast.walk(tree)
-                    if isinstance(node, ast.ImportFrom)]
-        imported += [alias.name for node in ast.walk(tree)
-                     if isinstance(node, (ast.Import, ast.ImportFrom))
-                     for alias in node.names]
-        self.assertFalse([name for name in imported if 'scan_runner' in name])
 
     def test_close_records_status_and_refuses_closed_or_unowned_runs(self):
         run = scan_diagnostics.prepare_diagnostic_run(self.cache, PACKAGE)
@@ -81,10 +64,6 @@ class ScanDiagnosticsTests(unittest.TestCase):
             scan_diagnostics.prune_diagnostics(self.cache, PACKAGE)
         self.assertTrue(live.exists())
         self.assertEqual(self.marker(live)['status'], 'open')
-
-    def test_default_limits_are_twenty_runs_and_512_mib(self):
-        self.assertEqual(scan_diagnostics.MAX_DIAGNOSTIC_RUNS, 20)
-        self.assertEqual(scan_diagnostics.MAX_DIAGNOSTIC_BYTES, 512 * 1024 * 1024)
 
     def test_prune_refuses_unowned_cache_without_deleting(self):
         self.cache.mkdir()

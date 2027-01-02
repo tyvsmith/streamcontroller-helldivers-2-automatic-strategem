@@ -36,6 +36,17 @@ class IncrementalTests(unittest.TestCase):
         self.assertEqual(dict(s.assignments),{1:'A',2:None,3:None})
         self.assertEqual(s.unknown_slots,frozenset({3}))
 
+        filters = {1:'red', 2:'blue', 3:'any'}
+        data = report('A', None)
+        data['rows'][1]['candidates'] = ['C', 'D']
+        self.session.finish(self.session.begin(filters, replace=True), data, CATALOG, COLORS)
+        self.session.observe_mission(filters, ['B'], CATALOG, COLORS, set())
+        self.assertIsNone(self.session.snapshot().assignments[2])
+        self.assertIn(3, self.session.snapshot().unknown_slots)
+        self.session.observe_mission(filters, ['C'], CATALOG, COLORS, set())
+        self.assertEqual(self.session.snapshot().assignments[3], 'C')
+        self.assertFalse(self.session.snapshot().unknown_slots)
+
     def test_filter_exhaustion_reports_overflow_without_wrong_color(self):
         s=self.scan(['A','B'],{1:'red',2:'yellow'})
         self.assertEqual(dict(s.assignments),{1:'A',2:None})

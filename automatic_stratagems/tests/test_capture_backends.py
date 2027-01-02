@@ -15,6 +15,7 @@ from automatic_stratagems.hostexec import gamescope_flatpak as gf
 from automatic_stratagems.scanner import capture_backends as cb
 from automatic_stratagems.shared import gamescope_target as hm
 from automatic_stratagems.tests.package_loader import PACKAGE
+from automatic_stratagems.scanner.errors import ScanError
 
 
 class CaptureBackendsTests(unittest.TestCase):
@@ -25,14 +26,11 @@ class CaptureBackendsTests(unittest.TestCase):
             'warnings': [],
         }
 
-    def test_only_gamescope_and_screenshot_are_public_sources(self):
-        self.assertEqual(cb.BACKENDS, ('auto', 'gamescope', 'screenshot'))
-
     def test_scan_live_rejects_unknown_sources(self):
         for backend in ('desktop', 'portal', 'steam', 'x11'):
             with self.subTest(backend=backend), \
                  patch.object(cb, 'capture_gamescope') as capture, \
-                 self.assertRaisesRegex(cb.ScanError, 'Gamescope'):
+                 self.assertRaisesRegex(ScanError, 'Gamescope'):
                 cb.scan_live(backend, lambda image: self.report())
             capture.assert_not_called()
 
@@ -55,7 +53,7 @@ class CaptureBackendsTests(unittest.TestCase):
         report = self.report(('Reinforce',))
         config = {'kind': 'folder', 'trigger': 'none'}
         with patch.object(cb, 'capture_gamescope',
-                          side_effect=cb.ScanError('no associated game')), \
+                          side_effect=ScanError('no associated game')), \
              patch('automatic_stratagems.scanner.screenshot_capture.capture_screenshot',
                    return_value=(screenshot, {'kind': 'file', 'path': '/capture.png'})) as capture, \
              patch.object(cb, 'capture_issue', return_value=None):
@@ -65,6 +63,7 @@ class CaptureBackendsTests(unittest.TestCase):
         self.assertIs(actual, report)
         self.assertEqual(info['backend'], 'screenshot')
         self.assertEqual(info['kind'], 'file')
+        self.assertGreaterEqual(info["attempts"][0].pop("elapsed_ms"), 0)
         self.assertEqual(info['attempts'][0], {
             'backend': 'gamescope', 'status': 'error',
             'reason': 'no associated game'})
@@ -200,7 +199,7 @@ class CaptureBackendsTests(unittest.TestCase):
         with patch.object(cb, 'capture_gamescope', return_value=(
                 gamescope, {'kind': 'live', 'backend': 'gamescope'})), \
              patch('automatic_stratagems.scanner.screenshot_capture.capture_screenshot',
-                   side_effect=cb.ScanError('missing screenshot path')), \
+                   side_effect=ScanError('missing screenshot path')), \
              patch.object(cb, 'capture_issue', return_value=None):
             image, info, actual = cb.scan_live(
                 'auto', lambda image: report,
@@ -221,10 +220,10 @@ class CaptureBackendsTests(unittest.TestCase):
 
     def test_auto_exhausted_deadline_never_falls_back(self):
         with patch.object(cb, 'capture_gamescope',
-                          side_effect=cb.ScanError('capture failed')), \
+                          side_effect=ScanError('capture failed')), \
              patch.object(cb.time, 'monotonic', return_value=2.0), \
              patch('automatic_stratagems.scanner.screenshot_capture.capture_screenshot') as screenshot, \
-             self.assertRaisesRegex(cb.ScanError, 'deadline'):
+             self.assertRaisesRegex(ScanError, 'deadline'):
             cb.scan_live('auto', lambda image: self.report(),
                          screenshot={'kind': 'folder'}, deadline=1.0)
         screenshot.assert_not_called()
@@ -237,11 +236,6 @@ class CaptureBackendsTests(unittest.TestCase):
             cb.scan_live('auto', lambda image: self.report(),
                          screenshot={'kind': 'folder'})
         screenshot.assert_not_called()
-
-    def test_gamescope_capture_does_not_query_foreground_window(self):
-        self.assertFalse(hasattr(cb, 'check_focus'))
-        self.assertFalse(hasattr(cb, 'FocusChanged'))
-        self.assertFalse(hasattr(cb, 'query_active_window'))
 
     def test_capture_uses_unique_socket_and_sdr_game_plane(self):
         def command(args, **kwargs):
@@ -287,18 +281,11 @@ class CaptureBackendsTests(unittest.TestCase):
         self.assertGreater(seen['command_timeout'], 0)
         self.assertLessEqual(seen['command_timeout'], 2)
 
-    def test_gamescope_target_auto_discovers_game(self):
-        with patch('automatic_stratagems.scanner.capture.gamescope.resolve_gamescope_capture_target',
-                   return_value={'kind': 'native', 'socket': 'gamescope-7'}) as resolve:
-            self.assertEqual(cb.gamescope_capture_target(),
-                             {'kind': 'native', 'socket': 'gamescope-7'})
-        resolve.assert_called_once_with(timeout=5, cancel_event=None)
-
     def test_gamescope_metadata_failure_is_a_scan_error(self):
         from automatic_stratagems.shared.gamescope_target import HostMetadataError
         with patch('automatic_stratagems.scanner.capture.gamescope.resolve_gamescope_capture_target',
                    side_effect=HostMetadataError('multiple games')):
-            with self.assertRaisesRegex(cb.ScanError, 'multiple games'):
+            with self.assertRaisesRegex(ScanError, 'multiple games'):
                 cb.gamescope_capture_target()
 
     def test_shared_capture_directory_is_removed(self):
@@ -384,7 +371,7 @@ class CaptureBackendsTests(unittest.TestCase):
                 records.append(record)
                 raise CancelledError()
             self.assertEqual(operation, 'gamescope-flatpak-cleanup')
-            raise cb.ScanError('cleanup denied')
+            raise ScanError('cleanup denied')
 
         with tempfile.TemporaryDirectory() as base:
             with self.assertRaises(hc.HostArtifactCleanupError):
@@ -417,11 +404,11 @@ class CaptureBackendsTests(unittest.TestCase):
 
     def test_wait_frame_deadline_is_diagnostic(self):
         with patch.object(cb.time, 'monotonic', side_effect=[1.0, 2.0, 2.0]):
-            with self.assertRaisesRegex(cb.ScanError, 'deadline'):
+            with self.assertRaisesRegex(ScanError, 'deadline'):
                 cb.wait_frame(lambda: [], deadline=1.5)
 
     def test_ambiguous_frames_are_rejected(self):
-        with self.assertRaisesRegex(cb.ScanError, 'Multiple'):
+        with self.assertRaisesRegex(ScanError, 'Multiple'):
             cb.wait_frame(lambda: [Path('a'), Path('b')])
 
     @staticmethod
@@ -481,7 +468,7 @@ class CaptureBackendsTests(unittest.TestCase):
 
             with patch.object(cb, 'MAX_ENCODED_IMAGE_BYTES', 8), \
                  patch.object(cb.os, 'read', side_effect=grow_then_read), \
-                 self.assertRaisesRegex(cb.ScanError, 'encoded image is too large'):
+                 self.assertRaisesRegex(ScanError, 'encoded image is too large'):
                 cb.read_frame(path)
 
     def test_screenshot_symlink_is_rejected(self):
@@ -491,7 +478,7 @@ class CaptureBackendsTests(unittest.TestCase):
             Image.new('RGB', (10, 10), 'red').save(target)
             link = root / 'capture.png'
             link.symlink_to(target)
-            with self.assertRaisesRegex(cb.ScanError, 'Cannot read screenshot'):
+            with self.assertRaisesRegex(ScanError, 'Cannot read screenshot'):
                 cb.read_frame(link)
 
     def test_screenshot_change_during_read_is_rejected(self):
@@ -505,7 +492,7 @@ class CaptureBackendsTests(unittest.TestCase):
              patch.object(cb.os, 'fstat', side_effect=[before, after]), \
              patch.object(cb.os, 'read', side_effect=[b'png', b'']), \
              patch.object(cb.os, 'close'), \
-             self.assertRaisesRegex(cb.ScanError, 'changed'):
+             self.assertRaisesRegex(ScanError, 'changed'):
             cb.read_frame(Path('capture.png'))
 
     def test_uniform_capture_is_rejected_without_new_darkness_threshold(self):
@@ -524,6 +511,7 @@ class CaptureBackendsTests(unittest.TestCase):
             image, info, actual = cb.scan_live('gamescope', lambda image: report)
         self.assertIs(image, frame)
         self.assertIs(actual, report)
+        self.assertGreaterEqual(info["attempts"][0].pop("elapsed_ms"), 0)
         self.assertEqual(info['attempts'], [{
             'backend': 'gamescope', 'status': 'no_detections',
             'matched': 0, 'icon_matches': 0}])
@@ -534,7 +522,7 @@ class CaptureBackendsTests(unittest.TestCase):
         with patch.object(cb, 'capture_gamescope', return_value=(
                 image, {'kind': 'live', 'backend': 'gamescope'})), \
              patch.object(cb, 'capture_issue', return_value='bad capture'), \
-             self.assertRaisesRegex(cb.ScanError, 'No usable capture.*bad capture'):
+             self.assertRaisesRegex(ScanError, 'No usable capture.*bad capture'):
             cb.scan_live('gamescope', lambda image: self.report(),
                          save_attempt=lambda *args: saved.append(args))
         self.assertEqual(saved[0][0], 'gamescope')
@@ -565,7 +553,7 @@ class CaptureBackendsTests(unittest.TestCase):
                  Image.new('RGB', (10, 10)), {'backend': 'gamescope'})), \
              patch.object(cb, 'capture_issue', return_value=None), \
              patch.object(self, 'report') as recognize, \
-             self.assertRaisesRegex(cb.ScanError, 'deadline'):
+             self.assertRaisesRegex(ScanError, 'deadline'):
             cb.scan_live('gamescope', recognize, prepare=prepare, deadline=1.0)
         recognize.assert_not_called()
 

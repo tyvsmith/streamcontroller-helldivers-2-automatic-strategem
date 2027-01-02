@@ -201,7 +201,11 @@ def _decode_image(encoded):
                     width * height > MAX_IMAGE_PIXELS):
                 raise ScanError("Image source image dimensions are unsupported.")
             image.load()
-            return image.convert("RGB")
+            frame = image.convert("RGB")
+            # Preserve exactly the validated bytes for the Go decoder.
+            if image.format in ('JPEG', 'PNG'):
+                frame.info['hd2_encoded'] = encoded
+            return frame
     except ScanError:
         raise
     except (Image.DecompressionBombError, OSError, ValueError) as error:

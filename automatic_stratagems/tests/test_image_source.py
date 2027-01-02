@@ -80,6 +80,7 @@ class ImageSourceTests(unittest.TestCase):
         loaded, metadata = image_source.read_image_source("file", path)
 
         self.assertEqual(loaded.size, (12, 8))
+        self.assertEqual(loaded.info["hd2_encoded"], path.read_bytes())
         self.assertEqual(metadata["path"], str(path.absolute()))
 
     def test_file_expands_user_before_lexical_absolute_normalization(self):

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Stage a StreamController plugin with a locally built or prebuilt Go CLI.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+root=$PWD
+out=$root/dist/net_ty_helldivers_2_companion
+mkdir -p "$root/dist"
+stage=$(mktemp -d "$root/dist/build.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+if [[ -n ${HD2_CLI:-} ]]; then
+    notices=${HD2_GO_SOURCE:-$(dirname "$HD2_CLI")}
+    install -m755 "$HD2_CLI" "$stage/hd2-stratagem-util"
+else
+    notices=${HD2_GO_SOURCE:-../hd2-stratagem-util}
+    (cd "$notices" && CGO_ENABLED=0 go build -o "$stage/hd2-stratagem-util" .)
+fi
+"$stage/hd2-stratagem-util" version
+# Reject older watchers before packaging, without needing a Steam installation.
+if ! "$stage/hd2-stratagem-util" catalog --help 2>&1 | grep -F -- '-refresh-community' >/dev/null; then
+    echo "Build with a CLI that supports catalog --refresh-community" >&2
+    exit 1
+fi
+probe="$stage/probe"
+mkdir -p "$probe/masks"
+cp automatic_stratagems/assets/icons/auto-{red,blue}.png "$probe/masks/"
+echo '{"schema_version":1,"stratagems":[{"id":"sample"}]}' > "$probe/catalog.json"
+if ! "$stage/hd2-stratagem-util" watch --pre-roll 10s --record-dir "$probe/records" --no-refresh --catalog "$probe" "$probe/masks/auto-red.png" </dev/null |
+        grep -q '"recording":false'; then
+    echo "Build with a CLI with opt-in HUD recording" >&2
+    exit 1
+fi
+rm -r "$probe"
+cp "$notices/LICENSE" "$stage/hd2-stratagem-util.LICENSE"
+cp "$notices"/{NOTICE,THIRD_PARTY_NOTICES.txt} "$stage/"
+cp -r LICENSE README.md main.py core.py scan.py __init__.py manifest.json locales store starter.scpage "$stage"
+mkdir "$stage/plugin_adapters"
+cp plugin_adapters/{__init__,companion}.py "$stage/plugin_adapters"
+cd automatic_stratagems
+mkdir -p "$stage/automatic_stratagems/scanner"
+cp -r *.py assets shared hostexec "$stage/automatic_stratagems/"
+mkdir "$stage/automatic_stratagems/provision"
+cp provision/{__init__,scanner_runtime}.py "$stage/automatic_stratagems/provision/"
+cp -r scanner/{__init__.py,__main__.py,capture,capture_backends.py,errors.py,image_decode.py,image_source.py,limits.py,resources.py,scan_game.py,screenshot_capture.py} "$stage/automatic_stratagems/scanner/"
+find "$stage" -type d -name __pycache__ -prune -exec rm -rf {} +
+rm -rf "$out"
+mv "$stage" "$out"

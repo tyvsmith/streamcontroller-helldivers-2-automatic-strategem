@@ -7,22 +7,17 @@ from unittest.mock import MagicMock, patch
 
 from automatic_stratagems import host_commands as hc
 from automatic_stratagems.scanner.capture import command as cc
+from automatic_stratagems.scanner.errors import ScanError
 
 
 class RunCommandPrimitivesTests(unittest.TestCase):
-    def test_helper_stdout_is_bounded_while_running(self):
-        with patch.object(cc, 'MAX_COMMAND_STDOUT_BYTES', 1024), \
-             self.assertRaisesRegex(cc.ScanError, 'stdout exceeded'):
-            cc.run_command([sys.executable, '-c',
-                           'import os,time;os.write(1,b"x"*100000);time.sleep(60)'],
-                          timeout=2)
-
-    def test_helper_stderr_is_bounded_while_running(self):
-        with patch.object(cc, 'MAX_COMMAND_STDERR_BYTES', 1024), \
-             self.assertRaisesRegex(cc.ScanError, 'stderr exceeded'):
-            cc.run_command([sys.executable, '-c',
-                           'import os,time;os.write(2,b"x"*100000);time.sleep(60)'],
-                          timeout=2)
+    def test_helper_output_is_bounded_while_running(self):
+        for fd, stream in ((1, 'stdout'), (2, 'stderr')):
+            limit = f'MAX_COMMAND_{stream.upper()}_BYTES'
+            with self.subTest(stream=stream), patch.object(cc, limit, 1024), \
+                    self.assertRaisesRegex(ScanError, f'{stream} exceeded'):
+                script = f'import os,time;os.write({fd},b"x"*100000);time.sleep(60)'
+                cc.run_command([sys.executable, '-c', script], timeout=2)
 
     def test_helper_closes_pipes_when_reader_thread_cannot_start(self):
         process = MagicMock()
@@ -47,7 +42,7 @@ class RunCommandPrimitivesTests(unittest.TestCase):
     def test_helper_reports_permission_denied_at_spawn(self):
         with patch.object(cc.subprocess, 'Popen',
                           side_effect=PermissionError('denied')), \
-             self.assertRaisesRegex(cc.ScanError, 'Cannot start command.*denied'):
+             self.assertRaisesRegex(ScanError, 'Cannot start command.*denied'):
             cc.run_command(['helper'])
 
     def _flatpak_runner(self, command, **kwargs):
@@ -91,7 +86,7 @@ class RunCommandPrimitivesTests(unittest.TestCase):
         with patch.dict(os.environ, {'FLATPAK_ID': 'com.core447.StreamController'}), \
              patch.object(cc.shutil, 'which', return_value=None), \
              patch('automatic_stratagems.host_commands.guard_command') as guard, \
-             self.assertRaisesRegex(cc.ScanError, 'flatpak-spawn is unavailable'):
+             self.assertRaisesRegex(ScanError, 'flatpak-spawn is unavailable'):
             cc.run_command(['gamescopectl'], host=True)
         guard.assert_not_called()
 
