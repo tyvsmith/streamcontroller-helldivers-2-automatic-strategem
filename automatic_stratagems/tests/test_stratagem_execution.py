@@ -49,6 +49,11 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
             (host.root / 'catalog.json').write_text(json.dumps(dict(schema_version=1, stratagems=items)))
 
         write_catalog()
+        cli = import_module(plugin_module('automatic_stratagems.go_cli'))
+        with patch.object(cli.subprocess, 'run') as command:
+            command.return_value = Mock(returncode=0, stderr=b'', stdout=(host.root / 'catalog.json').read_bytes())
+            cli.refresh(host.root, force=True)
+            self.assertIn('--refresh-community', command.call_args.args[0])
         self.coordinator.replace_resources(host.refresh_resources(), None)
         self.assertEqual(host.view.incomplete, (alternate,))
         self.host.refresh_resources = host.refresh_resources
@@ -84,6 +89,8 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
             button.on_key_short_up()
             self.host.dispatch.assert_called_once_with(default, ('UP',), menu_open=True)
             live.block_until = 0
+            live.update_hud(live.process, dict(frame, tiles=[dict(tile, directions=['LEFT'])]))
+            self.assertEqual(session.snapshot().assignments, {1: default})
             live.update_hud(live.process, frame)
             self.assertEqual(session.snapshot().assignments, {1: alternate})
             button.assignment_icon.assert_called_with(alternate, False, 42, 2, None)
@@ -223,6 +230,26 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
                 for _ in range(2):
                     live.update_hud(live.process, dict(loadout, loadout_confirmed=True))
                 reset.assert_called_once_with(self.page)
+        self.assertTrue(live.recording)
+        live.toggle_recording(live.process)
+        live.process.stdin.write.assert_called_with(b'stop\n')
+        frame({})
+        live.update_hud(Mock(), snapshot)
+        self.assertFalse(live.recording)
+        self.assertEqual(button.set_media.call_args.kwargs['image'], source)
+
+    def test_scan_reuses_only_fresh_complete_live_evidence(self):
+        live = self.plugin.live = self.rendering_action(self.live_module.LiveHUD)
+        live.visible = lambda: True
+        live.process = Mock()
+        live.process.poll.return_value = None
+        live.block_until = 0
+        live.arrivals, live.levels = {}, {}
+        tile = dict(id='A', state='arrows', directions=['UP'])
+        snapshot = dict(layout='mission', frame_ms=1000000, tiles=[tile], timers={})
+        loadout = dict(snapshot, layout='loadout', tiles=[])
+        with patch.object(self.live_module, 'time', return_value=1000), \
+                patch.object(self.coordinator, 'observe_mission') as observe:
             view = replace(self.coordinator.resources, mission=frozenset(), stratagems={'A': ('UP',), 'B': ('DOWN',)})
             lobby = dict(loadout, loadout_confirmed=True, tiles=[dict(id=k, state='identified') for k in ('B', 'A')])
             live.update_hud(live.process, lobby)
@@ -245,13 +272,6 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
             live.update_hud(live.process, lobby)
             with patch.object(self.live_module, 'time', return_value=1002):
                 self.assertIsNone(live.scan_report(view))
-        self.assertTrue(live.recording)
-        live.toggle_recording(live.process)
-        live.process.stdin.write.assert_called_with(b'stop\n')
-        frame({})
-        live.update_hud(Mock(), snapshot)
-        self.assertFalse(live.recording)
-        self.assertEqual(button.set_media.call_args.kwargs['image'], source)
 
     def test_preserves_runtime_rejection_and_releases_lock(self):
         self.host.dispatch.return_value = False
