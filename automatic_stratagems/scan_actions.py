@@ -225,7 +225,8 @@ class ScanCoordinator:
                     and view.generation != previous.generation))
         redraw = changed or self.resource_error != error or (
             previous is not None and view is not None
-            and previous.show_labels != view.show_labels)
+            and (previous.show_labels != view.show_labels
+                 or previous.catalog_stamp != view.catalog_stamp))
         if changed:
             self.cancel_all()
             self.sessions.clear()
@@ -235,7 +236,8 @@ class ScanCoordinator:
         if redraw:
             for action in self._attached_actions():
                 try:
-                    action._pressed = None
+                    if changed:
+                        action._pressed = None
                     action.displayed = None
                     if action.get_is_present():
                         action.show()
@@ -267,7 +269,8 @@ class ScanCoordinator:
             view = None
         if (view is not None and self.resources is not None
                 and view.generation == self.resources.generation):
-            if self.resources.show_labels != view.show_labels:
+            if (self.resources.show_labels != view.show_labels
+                    or self.resources.catalog_stamp != view.catalog_stamp):
                 self.schedule_resource_refresh()
             return view
         self.schedule_resource_refresh()
@@ -294,7 +297,7 @@ class ScanCoordinator:
                 self.redraw(context)
         return True
 
-    def observe_mission(self, page, ids):
+    def observe_mission(self, page, ids, variants=None):
         """Yield to input. The session lock protects additions to vacant slots."""
         view = self.resources
         if not self.enabled or view is None or self.operation_lock.locked():
@@ -313,7 +316,8 @@ class ScanCoordinator:
             if None in filters or len(filters) != len(actions):
                 continue
             session = self.session_for(context)
-            if session.observe_mission(filters, ids, view.stratagems, view.colors, view.mission):
+            if session.observe_mission(filters, ids, view.stratagems, view.colors,
+                                       view.mission, variants):
                 self.persist_context(context, session)
                 self.redraw(context)
                 changed = True

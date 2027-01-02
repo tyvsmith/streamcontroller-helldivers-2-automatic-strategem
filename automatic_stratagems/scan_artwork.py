@@ -48,7 +48,7 @@ def interference(size, frame):
 
 
 def hud_icon(view, key, size, level=None, count=None, effect=None):
-    color, gray = hud_layers(view.root, view.generation, *view.artwork[key], tuple(size))
+    color, gray = hud_layers(view.root, view.catalog_stamp or view.generation, *view.artwork[key], tuple(size))
     result = (color if level is None else gray).copy()
     edge = min(result.height - 1, round(result.height * (level or 0) / 100))
     if edge:

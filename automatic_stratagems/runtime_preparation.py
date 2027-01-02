@@ -4,13 +4,13 @@ from loguru import logger
 from .go_cli import refresh
 
 
-def prepare_scanner_runtime(plugin):
+def prepare_scanner_runtime(plugin, *, force=False):
     host = plugin.host
     try:
         host.prepare_keyboard()
-        warning = refresh(host.root)
-        view = host.refresh_resources()
-        host.status = dict(state='installed', detail=warning or f'{len(view.stratagems)} usable stratagems')
+        warning = refresh(host.root, force=force)
+        host.refresh_resources()
+        host.status = dict(state='installed', detail=warning or 'No source warnings')
         if host.keyboard is None:
             host.status['detail'] += ' · Keyboard unavailable. Check /dev/uinput permissions.'
     except Exception as error:

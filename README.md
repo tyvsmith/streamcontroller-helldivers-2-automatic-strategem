@@ -6,7 +6,9 @@ Standalone StreamController plugin for Linux. The companion captures a Gamescope
 
 1. Run `tools/build-standalone` with the Go repo next to this checkout, or set `HD2_CLI` to an existing Linux executable. Keep its matching `NOTICE` and `THIRD_PARTY_NOTICES.txt` beside it or point `HD2_GO_SOURCE` at their directory.
 2. Quit StreamController. Back up the existing companion outside the plugins directory. Copy `dist/net_ty_helldivers_2_companion` into StreamController’s data/plugins folder.
-3. Restart StreamController. Open **HELLDIVERS 2 Companion** settings and check **Scanner setup**. Use **Refresh catalog** after a game update.
+3. Restart StreamController. Open **HELLDIVERS 2 Companion** settings and check **Scanner setup**.
+
+The companion checks for game and community catalog updates in the background at startup and every 24 hours. **Scanner setup** lists missing icons or codes and shows source warnings. **Refresh catalog** forces a community check. Scans use the local catalog.
 
 The Flatpak uses `flatpak-spawn --host` to run the packaged CLI for Steam access. Image matching runs inside the sandbox against the private catalog. StreamController supplies Pillow and evdev. Keyboard input requires writable /dev/uinput.
 
@@ -22,7 +24,9 @@ Use a centered, full game frame with the loadout or expanded mission HUD open. O
 
 ### Live HUD (experimental)
 
-Add **Live HUD** beside assigned **Automatic Stratagem** buttons. Tap it and select the game window in the desktop sharing dialog. The bundled Go watcher uses PipeWire and GStreamer inside the Flatpak. Tap again or leave the page to stop. The deck screensaver also stops tracking. Tap Live HUD again after waking the deck.
+Add **Live HUD** beside assigned **Automatic Stratagem** buttons. Tap it and select the game window in the desktop sharing dialog. The bundled Go watcher uses PipeWire and GStreamer inside the Flatpak. Tap again or leave the page to stop. Live HUD loads newly learned codes without restarting StreamController or contacting the community source again. Carry Data and FRV Flamethrower variants switch in the same automatic slot once the current press or scan finishes and the watcher confirms the variant again.
+
+The deck screensaver also stops tracking. Tap Live HUD again after waking the deck.
 
 On this page, Scan can reuse a confirmed loadout or expanded menu from the last second. This skips the screenshot hotkey. If the reading is stale, jammed or has fewer than two matches, Scan uses the configured capture backend. Script captures and new pages always use their configured backend.
 

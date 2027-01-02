@@ -32,6 +32,68 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
                 self.assertTrue(self.coordinator.dispatch('A', view, lambda: True, self.page))
                 self.host.dispatch.assert_called_with('A', ['UP'], menu_open=expected)
 
+    def test_live_adoption_preserves_press_then_switches_full_slot(self):
+        from importlib import import_module
+        from .package_loader import plugin_module
+
+        adapter = import_module(plugin_module('plugin_adapters.companion'))
+        state = Path(self.enterContext(TemporaryDirectory()))
+        host = adapter.CompanionHost(Mock(state_root=state / 'scan-state'), self.plugin)
+        host.root.mkdir()
+        default, alternate = 'CarryData', 'CyborgCarryData'
+        items = [dict(id=key, category='mission', icon={'file': f'icons/{key}.png'})
+                 for key in (default, alternate)]
+        items[0]['directions'] = ['UP']
+
+        def write_catalog():
+            (host.root / 'catalog.json').write_text(json.dumps(dict(schema_version=1, stratagems=items)))
+
+        write_catalog()
+        self.coordinator.replace_resources(host.refresh_resources(), None)
+        self.assertEqual(host.view.incomplete, (alternate,))
+        self.host.refresh_resources = host.refresh_resources
+        integration = self.plugin._automatic_integration
+        integration.resources_changed.side_effect = lambda: self.coordinator.replace_resources(
+            host.refresh_resources(), None)
+        integration.prepare_runtime = Mock()
+        integration.refresh_setup_row = Mock()
+        live = self.plugin.live = self.rendering_action(self.live_module.LiveHUD)
+        live.process = Mock()
+        live.process.poll.return_value = None
+        live.visible = lambda: True
+        live.levels, live.arrivals, live.block_until = {}, {}, 0
+        button = self.rendering_action(self.mod.AutomaticStratagem)
+        button.on_ready_called = True
+        button.assignment_icon = Mock()
+        self.coordinator.actions.add(button)
+        session = self.coordinator.session(button)
+        session.finish(session.begin([1]), {'status': 'matched', 'rows': [{'id': default}]},
+                       host.view.stratagems)
+        button.render()
+        button.on_key_down()
+        items[1]['directions'] = ['DOWN']
+        write_catalog()
+        tile = dict(id=alternate, variant_default=default, state='arrows', directions=['DOWN'])
+        frame = dict(layout='mission', frame_ms=1000000, tiles=[tile], charges={default: 2},
+                     timers={default: dict(state='cooldown', percent=42)})
+        with patch.object(self.live_module, 'time', return_value=1000):
+            live.update_hud(live.process, dict(frame, catalog_changed=True))
+            integration.prepare_runtime.assert_not_called()
+            self.assertEqual(host.view.incomplete, ())
+            self.assertEqual(session.snapshot().assignments[1], default)
+            button.on_key_short_up()
+            self.host.dispatch.assert_called_once_with(default, ('UP',), menu_open=True)
+            live.block_until = 0
+            live.update_hud(live.process, frame)
+            self.assertEqual(session.snapshot().assignments, {1: alternate})
+            button.assignment_icon.assert_called_with(alternate, False, 42, 2, None)
+            live.update_hud(live.process, dict(frame, layout='none', tiles=[],
+                                               timers={default: dict(state='cooldown', percent=54)}))
+            button.assignment_icon.assert_called_with(alternate, False, 54, 2, None)
+            tile.update(id=default, directions=['UP'])
+            live.update_hud(live.process, frame)
+            self.assertEqual(session.snapshot().assignments, {1: default})
+
     def test_live_timer_frames_render_over_the_whole_key(self):
         live = self.plugin.live = self.rendering_action(self.live_module.LiveHUD)
         live.visible = lambda: True

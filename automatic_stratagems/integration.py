@@ -150,6 +150,7 @@ class AutomaticIntegration(ResourceIntegration):
         self.setup_row = None
         self.setup_button = None
         self.preparing = False
+        self.daily_timer = None
         self.setup_failure = None
 
     def install(self):
@@ -262,15 +263,27 @@ class AutomaticIntegration(ResourceIntegration):
     def _setup_row(self):
         return settings_rows.build_setup_row(self)
 
-    def prepare_runtime(self, *_arguments):
-        """Install the scanner runtime once, off the main thread."""
+    def start_refreshes(self):
+        self.prepare_runtime()
+        integration_ref = ref(self)
+
+        def daily():
+            integration = integration_ref()
+            if integration is None or integration.closed:
+                return False
+            integration.prepare_runtime()
+            return True
+
+        self.daily_timer = GLib.timeout_add_seconds(86400, daily)
+
+    def prepare_runtime(self, button=None):
         if self.closed or self.preparing:
             return
         self.preparing = True
         self.setup_failure = None
         self.refresh_setup_row()
         try:
-            Thread(target=self._prepare_runtime, name="hd2-scanner-setup",
+            Thread(target=self._prepare_runtime, args=(button is not None,), name="hd2-scanner-setup",
                    daemon=True).start()
         except Exception as error:
             self.preparing = False
@@ -278,9 +291,9 @@ class AutomaticIntegration(ResourceIntegration):
             self.refresh_setup_row()
             log.error(f"Unable to start the scanner runtime setup: {error}")
 
-    def _prepare_runtime(self):
+    def _prepare_runtime(self, force):
         try:
-            result = runtime_preparation.prepare_scanner_runtime(self.plugin)
+            result = runtime_preparation.prepare_scanner_runtime(self.plugin, force=force)
             if result.get('state') == 'error':
                 self._record_setup_failure(result['error'])
         except Exception as error:
@@ -293,8 +306,8 @@ class AutomaticIntegration(ResourceIntegration):
         def refresh():
             integration = integration_ref()
             if integration is not None and not integration.closed:
-                integration.refresh_setup_row()
                 integration.resources_changed()
+                integration.refresh_setup_row()
             return False
 
         try:
@@ -316,6 +329,9 @@ class AutomaticIntegration(ResourceIntegration):
 
     def shutdown(self, *, uninstall=False):
         self.closed = True
+        if self.daily_timer is not None:
+            GLib.source_remove(self.daily_timer)
+            self.daily_timer = None
         live = getattr(self.plugin, 'live', None)
         if live is not None:
             live.stop()

@@ -35,6 +35,8 @@ class ResourceView:
     colors: Mapping[str, str]
     artwork: Mapping[str, tuple[str, str]] | None = None
     mission: frozenset[str] = frozenset()
+    catalog_stamp: object = None
+    incomplete: tuple[str, ...] = ()
 
 
 class FeatureUnavailable(RuntimeError):

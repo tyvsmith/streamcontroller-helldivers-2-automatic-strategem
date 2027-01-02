@@ -19,10 +19,20 @@ VERIFIED_STATES = ("ready", "installed")
 
 def setup_status_text(plugin):
     """Describe the last recorded scanner preparation for the settings row."""
-    return _status_text(plugin.host.status)
+    return _status_text(plugin.host.status, plugin.host.view)
 
 
-def _status_text(record):
+def _status_text(record, view=None):
+    status = _source_status(record)
+    if view is None:
+        return status
+    summary = f'{len(view.stratagems)} usable'
+    if view.incomplete:
+        summary += f" · {len(view.incomplete)} missing icons or codes: {', '.join(view.incomplete)}"
+    return f'{summary} · {status}'
+
+
+def _source_status(record):
     if record is None:
         return "The scanner runtime has not been prepared yet."
     state = record.get("state")
@@ -37,7 +47,7 @@ def _status_text(record):
 
 
 def build_setup_row(integration):
-    row = Adw.ActionRow(title="Scanner setup")
+    row = Adw.ActionRow(title="Scanner setup", use_markup=False)
     button = Gtk.Button(label="Refresh catalog", valign=Gtk.Align.CENTER)
     button.connect("clicked", integration.prepare_runtime)
     row.add_suffix(button)
@@ -62,7 +72,7 @@ def refresh_setup_row(integration):
                 record = {'state': 'error', 'error': message}
             else:
                 integration.setup_failure = None
-        text = _status_text(record)
+        text = _status_text(record, integration.host.view)
     row.set_subtitle(text)
     integration.setup_button.set_visible(True)
     integration.setup_button.set_sensitive(not integration.preparing)

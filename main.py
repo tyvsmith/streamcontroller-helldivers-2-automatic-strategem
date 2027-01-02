@@ -43,8 +43,8 @@ class CompanionPlugin(PluginBase):
         self.register()
         self._automatic_integration.resources_changed()
         self._automatic_integration.schedule_visibility()
-        if hasattr(self._automatic_integration, "prepare_runtime"):
-            self._automatic_integration.prepare_runtime()
+        if hasattr(self._automatic_integration, "start_refreshes"):
+            self._automatic_integration.start_refreshes()
 
     def automatic_resources_changed(self):
         for action in list(self.saved_actions):

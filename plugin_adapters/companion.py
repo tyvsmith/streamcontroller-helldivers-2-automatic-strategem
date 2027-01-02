@@ -24,6 +24,7 @@ class CompanionHost:
         self.root = config.state_root.parent / 'catalog'
         self.plugin = plugin
         self.view = None
+        self.catalog_lock = RLock()
         self.status = None
         self.lock = RLock()
         self.keyboard = None
@@ -31,15 +32,20 @@ class CompanionHost:
         self.hero = False
 
     def refresh_resources(self):
+        with self.catalog_lock:
+            return self._read_catalog()
+
+    def _read_catalog(self):
         path = self.root / 'catalog.json'
         try:
             stamp = path.stat()
-            generation = (stamp.st_ino, stamp.st_mtime_ns)
+            stamp = (stamp.st_ino, stamp.st_mtime_ns)
             labels = self.plugin.get_settings().get('show_labels', True)
             view = self.view
-            if view and view.generation == generation and view.show_labels == labels:
+            if view and view.catalog_stamp == stamp and view.show_labels == labels:
                 return view
-            items = entries(json.loads(path.read_bytes()))
+            document = json.loads(path.read_bytes())
+            items = entries(document)
             if not items:
                 raise ValueError('Empty catalog')
             names, codes, artwork = {}, {}, {}
@@ -57,12 +63,20 @@ class CompanionHost:
             # Go uses the yellow mission frame for other categories.
             colors = {key: FILTER_COLORS.get(item.get('category'), 'yellow')
                       for key, item in items.items()}
-            self.view = ResourceView(generation, self.root, MappingProxyType(codes),
-                                     MappingProxyType(names), labels,
-                                     MappingProxyType(colors), MappingProxyType(artwork),
-                                     frozenset(k for k, item in items.items()
-                                               if item.get('category') in ('mission', 'special')
-                                               or item.get('provenance', {}).get('id', {}).get('source') == 'mission_hud'))
+            mission = frozenset(k for k, item in items.items()
+                                if item.get('category') in ('mission', 'special')
+                                or item.get('provenance', {}).get('id', {}).get('source') == 'mission_hud')
+            incomplete = tuple(item.get('name') or item['id'] for item in document['stratagems']
+                               if item['id'] not in items)
+            # Additions and artwork updates leave in-flight scans and presses valid.
+            compatible = view and all(
+                codes.get(k) == sequence and colors.get(k) == view.colors[k]
+                and (k in mission) == (k in view.mission)
+                for k, sequence in view.stratagems.items())
+            self.view = ResourceView(
+                view.generation if compatible else stamp, self.root, MappingProxyType(codes),
+                MappingProxyType(names), labels, MappingProxyType(colors), MappingProxyType(artwork),
+                mission, stamp, incomplete)
             return self.view
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             raise FeatureUnavailable(f'Check Scanner setup: {error}') from error

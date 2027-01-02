@@ -16,6 +16,27 @@ from .host import FeatureUnavailable
 from .scan_artwork import hud_icon
 
 
+VARIANT_PAIRS = {
+    'CarryData': 'CyborgCarryData',
+    'FRV_Flamethrower': 'FRV_Flamethrower_Extended',
+}
+
+
+def resolved_variants(tiles, view):
+    """Use only unambiguous watch evidence for known shared icons."""
+    replacements = {}
+    for default, alternate in VARIANT_PAIRS.items():
+        family = (default, alternate)
+        resolved = {t.get('id') for t in tiles if t.get('variant_default') == default
+                    and t.get('id') in family and t['id'] in view.stratagems
+                    and (t['state'] != 'arrows'
+                         or tuple(t.get('directions', ())) == view.stratagems[t['id']])}
+        if len(resolved) == 1:
+            key = resolved.pop()
+            replacements[alternate if key == default else default] = key
+    return replacements
+
+
 class CompanionKey(KeyAction):
     # StreamController passes event data even to unused key callbacks.
     def on_key_down(self, data=None):
@@ -178,6 +199,10 @@ class LiveHUD(CompanionKey):
     def update_hud(self, proc, snapshot):
         if not self.check_page(proc):
             return
+        if snapshot.get('catalog_changed') is True:
+            integration = self.plugin_base._automatic_integration
+            integration.resources_changed()
+            integration.refresh_setup_row()
         self.latest = snapshot
         recording = snapshot.get('recording', False)
         if self.recording != recording:
@@ -205,20 +230,34 @@ class LiveHUD(CompanionKey):
                 self.in_mission = False
         reinforce = fresh and snapshot.get('reinforce_confirmed')
         menu = expanded and self.menu_open()
-        if view and (menu or reinforce):
+        variants = {}
+        if (view and fresh and layout == 'mission' and frame_ms > self.block_until
+                and (snapshot.get('restrictions') or {}).get('global') != 'jammed'):
+            variants = resolved_variants(tiles, view)
+        if view and (menu or reinforce or variants):
             ids = [t['id'] for t in tiles if menu and t.get('id') in view.stratagems
                    and t['state'] == 'arrows'
                    and tuple(t.get('directions', ())) == view.stratagems[t['id']]]
             if reinforce and 'ReinforcementBeacon' in view.mission and 'ReinforcementBeacon' not in ids:
                 ids.append('ReinforcementBeacon')
-            coordinator.observe_mission(self.page, ids)
+            if variants:
+                coordinator.observe_mission(self.page, ids, variants)
+            else:
+                coordinator.observe_mission(self.page, ids)
         if recording and snapshot.get('recording_session'):
             self.record_assignments(snapshot)
         restrictions = snapshot.get('restrictions') or {}
         charges = {t['id']: t['charges'] for t in tiles
                    if expanded and t.get('id') and t.get('charges')}
-        charges = snapshot.get('charges', charges)
-        timers = snapshot['timers']
+        charges = dict(snapshot.get('charges', charges))
+        timers = dict(snapshot['timers'])
+        # Closed-menu frames can still carry a timer or count under the prior ID.
+        for default, alternate in VARIANT_PAIRS.items():
+            for values in (charges, timers):
+                if default in values:
+                    values.setdefault(alternate, values[default])
+                elif alternate in values:
+                    values[default] = values[alternate]
         levels = {key: t['percent'] for key, t in timers.items()}
         arrivals = {key: t.get('remaining_seconds', 0) for key, t in timers.items()
                     if t['state'] == 'inbound'}

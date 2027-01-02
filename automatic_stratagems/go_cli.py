@@ -32,10 +32,11 @@ def entries(document):
     return result
 
 
-def refresh(root):
+def refresh(root, *, force=False):
     # Steam libraries on other disks may be outside Flatpak's filesystem.
     command = ['flatpak-spawn', '--host', '--watch-bus', '--directory=/'] if Path('/.flatpak-info').exists() else []
-    proc = subprocess.run([*command, BINARY, 'catalog', '--catalog', root],
+    flags = ['--refresh-community'] if force else []
+    proc = subprocess.run([*command, BINARY, 'catalog', *flags, '--catalog', root],
                           capture_output=True, timeout=90)
     if proc.returncode:
         raise ValueError(proc.stderr.decode(errors='replace')[-500:])

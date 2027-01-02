@@ -394,7 +394,7 @@ class ScanSession:
                           unconfirmed_slots=snapshot.unconfirmed_slots - removed)
             return True
 
-    def observe_mission(self, filters, ids, catalog, colors, mission):
+    def observe_mission(self, filters, ids, catalog, colors, mission, variants=None):
         """Add live shortcuts without changing the last scan or moving any binding."""
         with self._lock:
             if self._active is not None:
@@ -404,12 +404,20 @@ class ScanSession:
             if snapshot.status == 'idle' or snapshot.last_scan_at is None:
                 return False
             assignments = dict(snapshot.assignments)
+            # A resolved variant replaces its sibling even when the group is full.
+            blocked = set()
+            for slot, previous in assignments.items():
+                current = (variants or {}).get(previous)
+                if current is None:
+                    continue
+                blocked.add(current)
+                if (slot in filters and current in catalog and current not in assignments.values()
+                        and filters[slot] in ('any', colors.get(current))):
+                    assignments[slot] = current
             confirmed = [assignments.get(slot) for slot in filters
                          if slot not in snapshot.unconfirmed_slots]
             pending = [key for key in dict.fromkeys([*ids, *_rearm_ids(confirmed)])
-                       if key in catalog and key not in assignments.values()]
-            if not pending:
-                return False
+                       if key in catalog and key not in blocked and key not in assignments.values()]
             pending.sort(key=_mission_priority)
             unknown = set(snapshot.unknown_slots)
             # Only resolve an unknown with one of its own arrow-confirmed candidates.
