@@ -41,13 +41,26 @@ def hud_layers(root, generation, ready, disabled, size):
     return color, gray
 
 
-def hud_icon(view, key, size, level=None, count=None):
+@lru_cache(maxsize=32)
+def interference(size, frame):
+    # Reuse eight noise textures across the whole deck.
+    return Image.effect_noise(size, 95).convert('RGBA')
+
+
+def hud_icon(view, key, size, level=None, count=None, effect=None):
     color, gray = hud_layers(view.root, view.generation, *view.artwork[key], tuple(size))
     result = (color if level is None else gray).copy()
     edge = min(result.height - 1, round(result.height * (level or 0) / 100))
     if edge:
         result.paste(color.crop((0, 0, result.width, edge)), (0, 0))
         result.paste('white', (0, edge, result.width, edge + 1))
+    if effect == 'AA':
+        result = color.copy()
+        band = round(result.height * .17)
+        mid = result.height // 2
+        result.paste('#b41120', (0, mid - band, result.width, mid + band))
+    elif effect is not None:
+        result = Image.blend(gray, interference(result.size, effect), .76)
     if count:
         draw = ImageDraw.Draw(result)
         side = round(min(size) * .29)

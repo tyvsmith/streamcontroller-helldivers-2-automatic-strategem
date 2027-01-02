@@ -10,11 +10,10 @@ from src.backend.PluginManager.ActionHolder import ActionHolder
 from src.backend.PluginManager.ActionInputSupport import ActionInputSupport
 from src.backend.DeckManagement.InputIdentifier import Input
 
-from .automatic_stratagems.live import LiveHUD, SavedStratagem
+from .automatic_stratagems.live import CompanionKey, LiveHUD, SavedStratagem
 from .automatic_stratagems.host import FeatureConfig
 from .automatic_stratagems.integration import create_integration
 from .plugin_adapters.companion import CompanionHost, MODIFIERS
-from src.backend.PluginManager.InputBases import KeyAction
 
 
 class CompanionPlugin(PluginBase):
@@ -91,7 +90,7 @@ class CompanionPlugin(PluginBase):
         super().on_uninstall()
 
 
-class HeroToggle(KeyAction):
+class HeroToggle(CompanionKey):
     def on_ready(self):
         self.set_center_label('Hero ON' if self.plugin_base.host.hero else 'Hero OFF')
 

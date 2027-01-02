@@ -272,6 +272,7 @@ class ScanCoordinator:
             return view
         self.schedule_resource_refresh()
         if action is not None:
+            log.warning('Action unavailable: {}', 'catalog missing' if view is None else 'catalog changing')
             self.show_action_error(action)
         return None
 
@@ -312,7 +313,7 @@ class ScanCoordinator:
             if None in filters or len(filters) != len(actions):
                 continue
             session = self.session_for(context)
-            if session.observe_mission(filters, ids, view.stratagems, view.colors):
+            if session.observe_mission(filters, ids, view.stratagems, view.colors, view.mission):
                 self.persist_context(context, session)
                 self.redraw(context)
                 changed = True
@@ -685,18 +686,18 @@ class AutomaticStratagem(ScanActionBase):
         return (not self.has_custom_user_asset() and self.has_image_control()
                 and all(self.has_label_controls()))
 
-    def assignment_icon(self, key, stale, level, count):
+    def assignment_icon(self, key, stale, level, count, effect):
         view = self.coordinator.resources
         path = str(Path(view.root) / 'icons' / (key + '.png'))
         if view.artwork is not None:
             size = self.deck_controller.get_key_image_size() or (72, 72)
-            icon = hud_icon(view, key, size, level, count)
+            icon = hud_icon(view, key, size, level, count, effect)
             self.set_media(image=badge(icon) if stale else icon, size=1.0)
         elif stale:
             self.set_media(image=badged_icon(path, view.generation).copy())
         else:
             self.set_media(media_path=path)
-        self._level = level, count
+        self._level = level, count, effect
 
     def status_label(self, key, status):
         view = self.coordinator.resources
@@ -727,14 +728,15 @@ class AutomaticStratagem(ScanActionBase):
         count = (live.charges or {}).get(key) if active else None
         warning = live.warning(key) if active and key else ''
         status = warning or (f'IN {arrival}s' if arrival else '')
-        if warning or arrival is not None:
+        effect = live.effect(warning) if warning else None
+        if arrival is not None:
             level = 0
         shown = snapshot.revision, slot, key
         loading = self.coordinator.loading(self)
         if self.displayed == shown and getattr(self, '_displayed_loading', None) == loading:
             if (key and not loading and self.coordinator.resources is not None
-                    and getattr(self, "_level", None) != (level, count)):
-                self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level, count)
+                    and getattr(self, "_level", None) != (level, count, effect)):
+                self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level, count, effect)
             if (key and not loading and self.coordinator.resources is not None
                     and getattr(self, '_status', None) != status):
                 self.status_label(key, status)
@@ -749,7 +751,7 @@ class AutomaticStratagem(ScanActionBase):
                          'AUTO', slot_label, 'See setup', center_size=28)
         elif key:
             view = self.coordinator.resources
-            self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level, count)
+            self.assignment_icon(key, slot in snapshot.unconfirmed_slots, level, count, effect)
             for position in ('top', 'bottom'):
                 label = view.locale.get(f'actions.{key}.labels.{position}', '') if view.show_labels else ''
                 getattr(self, f'set_{position}_label')(label)

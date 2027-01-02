@@ -63,6 +63,7 @@ class CaptureBackendsTests(unittest.TestCase):
         self.assertIs(actual, report)
         self.assertEqual(info['backend'], 'screenshot')
         self.assertEqual(info['kind'], 'file')
+        self.assertGreaterEqual(info["attempts"][0].pop("elapsed_ms"), 0)
         self.assertEqual(info['attempts'][0], {
             'backend': 'gamescope', 'status': 'error',
             'reason': 'no associated game'})
@@ -510,6 +511,7 @@ class CaptureBackendsTests(unittest.TestCase):
             image, info, actual = cb.scan_live('gamescope', lambda image: report)
         self.assertIs(image, frame)
         self.assertIs(actual, report)
+        self.assertGreaterEqual(info["attempts"][0].pop("elapsed_ms"), 0)
         self.assertEqual(info['attempts'], [{
             'backend': 'gamescope', 'status': 'no_detections',
             'matched': 0, 'icon_matches': 0}])

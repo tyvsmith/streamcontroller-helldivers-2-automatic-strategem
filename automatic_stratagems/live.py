@@ -16,7 +16,25 @@ from .host import FeatureUnavailable
 from .scan_artwork import hud_icon
 
 
-class LiveHUD(KeyAction):
+class CompanionKey(KeyAction):
+    # StreamController passes event data even to unused key callbacks.
+    def on_key_down(self, data=None):
+        pass
+
+    def on_key_up(self, data=None):
+        pass
+
+    def on_key_short_up(self, data=None):
+        pass
+
+    def on_key_hold_start(self, data=None):
+        pass
+
+    def on_key_hold_stop(self, data=None):
+        pass
+
+
+class LiveHUD(CompanionKey):
     process = None
     arrivals = None
     _label = 'Live OFF'
@@ -26,6 +44,11 @@ class LiveHUD(KeyAction):
     in_mission = False
     last_record = None
     group_ids = None
+
+    noise_frame = 0
+
+    def effect(self, warning):
+        return self.noise_frame if warning == 'JAMMED' else warning or None
 
     def warning(self, key):
         restrictions = self.restrictions or {}
@@ -38,6 +61,30 @@ class LiveHUD(KeyAction):
     def on_ready(self):
         self.set_top_label('● REC' if self.recording else '', update=False)
         self.set_center_label(self._label)
+
+    latest = None
+
+    def scan_report(self, view):
+        snapshot, proc = self.latest, self.process
+        if (not snapshot or proc is None or proc.poll() is not None
+                or not 0 <= time() * 1000 - snapshot['frame_ms'] < 1000
+                or (snapshot.get('restrictions') or {}).get('global') == 'jammed'):
+            return None
+        lobby = snapshot['layout'] == 'loadout'
+        if lobby:
+            if not snapshot.get('loadout_confirmed'):
+                return None
+        elif (snapshot['layout'] != 'mission' or self.frame_ms != snapshot['frame_ms']
+              or self.frame_ms <= self.block_until):
+            return None
+        rows = [dict(id=t.get('id'), candidates=t.get('candidates', []))
+                for t in snapshot['tiles']]
+        # A replacement scan can discard bindings. Only tolerate known shared icons.
+        known = {r['id'] for r in rows if r['id'] in view.stratagems}
+        if len(known) < 2 or any(r['id'] not in known and not r['candidates'] for r in rows):
+            return None
+        return dict(mode='selection' if lobby else 'mission', rows=rows,
+                    status='matched' if all(r['id'] in known for r in rows) else 'partial')
 
     def on_key_short_up(self, data=None):
         GLib.idle_add(self.toggle)
@@ -79,6 +126,7 @@ class LiveHUD(KeyAction):
             logger.exception('Cannot start HUD capture')
             self.show_error(duration=3)
             return
+        self.latest = None
         self.process = proc
         self.restrictions = {}
         self.in_mission = False
@@ -93,7 +141,7 @@ class LiveHUD(KeyAction):
         self._label = 'Select'
         self.on_ready()
         Thread(target=self.read, args=(proc,), daemon=True).start()
-        GLib.timeout_add(500, self.check_page, proc)
+        GLib.timeout_add(250, self.tick, proc)
 
     def check_page(self, proc):
         if proc is not self.process:
@@ -101,6 +149,14 @@ class LiveHUD(KeyAction):
         if not self.visible():
             self.stop()
             return False
+        return True
+
+    def tick(self, proc):
+        if not self.check_page(proc):
+            return False
+        if (self.restrictions or {}).get('global') == 'jammed':
+            self.noise_frame = (self.noise_frame + 1) % 8
+            self.redraw()
         return True
 
     def read(self, proc):
@@ -122,6 +178,7 @@ class LiveHUD(KeyAction):
     def update_hud(self, proc, snapshot):
         if not self.check_page(proc):
             return
+        self.latest = snapshot
         recording = snapshot.get('recording', False)
         if self.recording != recording:
             self.recording = recording
@@ -149,7 +206,7 @@ class LiveHUD(KeyAction):
         reinforce = fresh and snapshot.get('reinforce_confirmed')
         menu = expanded and self.menu_open()
         if view and (menu or reinforce):
-            ids = [t['id'] for t in tiles if menu and t.get('id') in view.mission
+            ids = [t['id'] for t in tiles if menu and t.get('id') in view.stratagems
                    and t['state'] == 'arrows'
                    and tuple(t.get('directions', ())) == view.stratagems[t['id']]]
             if reinforce and 'ReinforcementBeacon' in view.mission and 'ReinforcementBeacon' not in ids:
@@ -248,7 +305,7 @@ class LiveHUD(KeyAction):
     on_disconnect = on_remove = on_removed_from_cache = stop
 
 
-class SavedStratagem(KeyAction):
+class SavedStratagem(CompanionKey):
     """A button exported by scan.py stores only the catalog ID."""
 
     def on_ready(self):
@@ -277,9 +334,8 @@ class SavedStratagem(KeyAction):
         arrival = live.arrivals.get(key) if active else None
         count = (live.charges or {}).get(key) if active else None
         warning = live.warning(key) if active else ''
-        if warning:
-            level = 0
-        if self._last == (level, arrival, count, warning):
+        effect = live.effect(warning) if warning else None
+        if self._last == (level, arrival, count, effect):
             return
         size = self.deck_controller.get_key_image_size() or (72, 72)
         for pos in ('top', 'center', 'bottom'):
@@ -289,8 +345,8 @@ class SavedStratagem(KeyAction):
             elif pos == 'center' and arrival:
                 text = f'IN {arrival}s'
             getattr(self, f'set_{pos}_label')(text, update=False)
-        self.set_media(image=hud_icon(view, key, size, level, count), size=1.0)
-        self._last = level, arrival, count, warning
+        self.set_media(image=hud_icon(view, key, size, level, count, effect), size=1.0)
+        self._last = level, arrival, count, effect
 
     def on_key_down(self, data=None):
         key = self.get_settings().get('stratagem')

@@ -1,6 +1,7 @@
 """The coordinator guards an assignment before delegating its current sequence."""
 import unittest
 import json
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -102,22 +103,40 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
                                    ({'stratagems': {'A': 'anti_air'}}, 'AA'),
                                    ({'stratagems': {'B': 'anti_air'}}, '')):
             live.update_hud(live.process, dict(layout='none', frame_ms=1000000, tiles=[],
-                                               timers={}, restrictions=restriction))
+                                               timers={'A': dict(state='cooldown', percent=25)}
+                                               if label == 'AA' else {}, restrictions=restriction))
             for key in (button, saved):
                 self.assertEqual(key.set_center_label.call_args.args[0], label)
-                self.assertEqual(key.set_media.call_args.kwargs['image'], dim if label else source)
+                icon = key.set_media.call_args.kwargs['image']
+                if label == 'AA':
+                    self.assertEqual(icon.getpixel((8, 14)), source.getpixel((8, 14)))
+                    red, green, blue, _ = icon.getpixel((0, 8))
+                    self.assertGreater(red, source.getpixel((0, 8))[0])
+                    self.assertGreater(red, 2 * max(green, blue))
+                elif not label:
+                    self.assertEqual(icon, source)
+            if label == 'JAMMED':
+                # The same noise must still reveal differences in the underlying icon.
+                alternate = replace(self.coordinator.resources, artwork={'A': ('hud/A.png', None)})
+                other = self.mod.hud_icon(alternate, 'A', (16, 16), effect=live.noise_frame)
+                self.assertNotEqual(icon, other)
+                live.tick(live.process)
+                for key in (button, saved):
+                    self.assertNotEqual(key.set_media.call_args.kwargs['image'], icon)
             self.host.dispatch.reset_mock()
             saved.on_key_down()
             button.on_key_down()
             button.on_key_short_up()
             self.assertEqual(self.host.dispatch.call_count, 2)
 
+        live.on_key_down({})
+        live.on_key_up({})
+        live.on_key_hold_stop({})
         live.toggle_recording(live.process)
         live.process.stdin.write.assert_called_once_with(b'start\n')
         self.assertFalse(live.recording)
         live.block_until = 0
         live.process.poll.return_value = None
-        from dataclasses import replace
         self.coordinator.resources = replace(self.coordinator.resources, mission=frozenset({'A'}))
         tile = dict(id='A', state='arrows', directions=['DOWN'], charges=2)
         self.host.root = root
@@ -142,6 +161,28 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
                 for _ in range(2):
                     live.update_hud(live.process, dict(loadout, loadout_confirmed=True))
                 reset.assert_called_once_with(self.page)
+            view = replace(self.coordinator.resources, mission=frozenset(), stratagems={'A': ('UP',), 'B': ('DOWN',)})
+            lobby = dict(loadout, loadout_confirmed=True, tiles=[dict(id=k, state='identified') for k in ('B', 'A')])
+            live.update_hud(live.process, lobby)
+            self.assertEqual([r['id'] for r in live.scan_report(view)['rows']], ['B', 'A'])
+            self.coordinator.resources = view
+            mission = dict(snapshot, tiles=[tile, dict(id='B', state='arrows', directions=['DOWN']),
+                                            dict(state='unknown', candidates=['X', 'Y'])])
+            live.update_hud(live.process, mission)
+            observe.assert_called_with(self.page, ['A', 'B'])
+            self.assertEqual(live.scan_report(view)['rows'][2]['candidates'], ['X', 'Y'])
+            live.block_until = mission['frame_ms']
+            self.assertIsNone(live.scan_report(view))
+            live.block_until = 0
+            for rejected in (dict(lobby, loadout_confirmed=False),
+                             dict(lobby, restrictions={'global': 'jammed'}),
+                             dict(mission, tiles=[tile]), dict(mission, tiles=lobby['tiles']),
+                             dict(mission, tiles=mission['tiles'][:2] + [dict(state='unknown')])):
+                live.update_hud(live.process, rejected)
+                self.assertIsNone(live.scan_report(view))
+            live.update_hud(live.process, lobby)
+            with patch.object(self.live_module, 'time', return_value=1002):
+                self.assertIsNone(live.scan_report(view))
         self.assertTrue(live.recording)
         live.toggle_recording(live.process)
         live.process.stdin.write.assert_called_with(b'stop\n')
@@ -160,7 +201,6 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
 class KeyboardTests(unittest.TestCase):
     def test_modifier_hero_and_interrupted_input(self):
         from importlib import import_module
-        from pathlib import Path
         from .package_loader import plugin_module
 
         adapter = import_module(plugin_module('plugin_adapters.companion'))

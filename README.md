@@ -24,7 +24,11 @@ Use a centered, full game frame with the loadout or expanded mission HUD open. O
 
 Add **Live HUD** beside assigned **Automatic Stratagem** buttons. Tap it and select the game window in the desktop sharing dialog. The bundled Go watcher uses PipeWire and GStreamer inside the Flatpak. Tap again or leave the page to stop. The deck screensaver also stops tracking. Tap Live HUD again after waking the deck.
 
-**JAMMED** dims assigned keys during a detected ion storm or jammer. **AA** dims only aircraft with a visible English anti-air warning. Both are advisory. Buttons still send their sequences, and cooldowns keep counting. A normal icon does not guarantee availability.
+On this page, Scan can reuse a confirmed loadout or expanded menu from the last second. This skips the screenshot hotkey. If the reading is stale, jammed or has fewer than two matches, Scan uses the configured capture backend. Script captures and new pages always use their configured backend.
+
+An icon shared by multiple actions can leave an unknown slot. Open the stratagem menu so Live HUD can match the arrows to a single candidate. Returning to the ship clears timers once the watcher recognizes the ship name and Acquisitions prompt twice.
+
+During an ion storm or jammer, assigned keys show animated static and **JAMMED**. Aircraft with a visible English anti-air warning keep their colors and show a red **AA** banner. Both are advisory. Buttons still send their sequences, and cooldowns keep counting. A normal icon does not guarantee availability.
 
 Opening the menu leaves ready buttons unchanged. An inbound delivery shows a gray icon with a countdown such as **IN 9s**. The separate cooldown starts when the watcher sees the recharge notification. Both English timers can appear with the menu closed at 1080p or higher. If the inbound digits are unreadable, the key stays gray without a count for up to 15 seconds.
 

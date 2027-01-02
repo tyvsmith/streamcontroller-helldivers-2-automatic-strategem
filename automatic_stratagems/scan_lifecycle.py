@@ -196,6 +196,7 @@ class ScanLifecycle:
                 raise CancelledError()
             token = session.begin(filters, replace=replace, transient=new_page, keep=keep)
             if token is None:
+                log.warning('Scan refused: session busy')
                 if new_page:
                     page_attempts.finish_page_attempt(
                         action, attempt_id, 'cancelled',
@@ -223,6 +224,7 @@ class ScanLifecycle:
                 self.coordinator.registry.persist(action, session)
             self.coordinator.redraw(context)
             if not new_page and unusable:
+                log.warning('Scan refused: missing or duplicate automatic slots')
                 session.fail(token, 'Add uniquely numbered Automatic slots' if slots
                              else 'No Automatic slots to fill; add Automatic Stratagem buttons')
                 self.coordinator.registry.persist(action, session)
@@ -278,7 +280,7 @@ class ScanLifecycle:
             self.coordinator.show_action_error(action)
         return False
 
-    def _apply_scan_result(self, action, operation, report, error, colors=None):
+    def _apply_scan_result(self, action, operation, report, error, colors=None, *, from_live=False):
         plan = operation.plan
         try:
             if self.coordinator.closed or not plan.session.is_active(plan.token):
@@ -313,7 +315,7 @@ class ScanLifecycle:
                 self.coordinator.show_action_error(action)
                 log.warning('Stratagem scan failed: {}', error)
             else:
-                if plan.image_source is not None:
+                if plan.image_source is not None and not from_live:
                     validate_image_source_report(
                         report, plan.mutable_image_source(),
                         backend=plan.backend)
@@ -408,6 +410,7 @@ class ScanLifecycle:
 
     def _run_scan_worker(self, action, operation):
         plan = operation.plan
+        started = monotonic()
         try:
             try:
                 if plan.regenerate:
@@ -448,16 +451,29 @@ class ScanLifecycle:
                     cache_root=self.coordinator.host.config.cache_root)
                 if plan.image_source is not None:
                     scan_kwargs['image_source'] = plan.mutable_image_source()
-                report = run_scan(self.coordinator.plugin.PATH, **scan_kwargs)
+                live = getattr(self.coordinator.plugin, 'live', None)
+                report = None
+                if (not plan.new_page and plan.backend in ('auto', 'screenshot')
+                        and plan.image_source and plan.image_source.get('trigger') == 'hotkey'
+                        and live is not None and live.page is action.page):
+                    report = live.scan_report(plan.resources)
+                from_live = report is not None
+                if not from_live:
+                    report = run_scan(self.coordinator.plugin.PATH, **scan_kwargs)
+                log.info('Scan via {} took {:.3f}s, attempts {}',
+                         'live' if from_live else plan.backend, monotonic() - started,
+                         [(a.get('backend'), a.get('status'), a.get('elapsed_ms'))
+                          for a in report.get('source', {}).get('attempts', [])])
             except CancelledError:
                 return
             except Exception as error:
+                log.warning("Scan via {} failed after {:.3f}s", plan.backend, monotonic() - started)
                 GLib.idle_add(
                     partial(self._apply_scan_result, action, operation),
                     None, str(error))
             else:
                 GLib.idle_add(
-                    partial(self._apply_scan_result, action, operation),
+                    partial(self._apply_scan_result, action, operation, from_live=from_live),
                     report, None, colors)
         except Exception:
             active = plan.session.is_active(plan.token)
@@ -486,6 +502,7 @@ class ScanLifecycle:
         if view is None:
             return
         if not self.coordinator.operation_lock.acquire(blocking=False):
+            log.warning('Scan refused: input or scan already active')
             self.coordinator.show_action_error(action)
             return
         operation = ScanOperation(

@@ -67,7 +67,7 @@ def scan(image, root, workers, timeout):
         rows.append(dict(id=item['id'] if item else None, box=tile['box'],
                          name=(item.get('name') or item['id']) if item else 'Unknown',
                          sequence=item['directions'] if item else None,
-                         score=tile['score'], reason=tile['reason']))
+                         candidates=tile.get("candidates", []), score=tile['score'], reason=tile['reason']))
     count = sum(bool(row['id']) for row in rows)
     status = 'no_detections' if not count else 'matched' if count == len(rows) else 'partial'
     return dict(mode='selection' if report['layout'] == 'loadout' else report['layout'],

@@ -273,9 +273,11 @@ class ScanSession:
             detected = []
             recognized = set()
             unknown = 0
+            unknown_choices = []
             for row in rows:
                 key = row.get('id') if isinstance(row, Mapping) else None
                 if not isinstance(key, str) or key not in catalog:
+                    unknown_choices.append(row.get('candidates', []) if isinstance(row, Mapping) else [])
                     detected.append(None)
                     unknown += 1
                 elif key not in recognized:
@@ -336,6 +338,10 @@ class ScanSession:
                          if key is None and self._filters[slot] == 'any']
             rebuilding = self._snapshot.replacing or not any(previous.values())
             unknown_slots = set(available[:unknown]) if rebuilding else set()
+            if rebuilding and any(unknown_choices):
+                self._last_report['ambiguous'] = {
+                    str(slot): options for slot, options in zip(available, unknown_choices)
+                    if options and isinstance(options, list)}
             # Rearms are optional shortcuts. Never displace an observed tile for one.
             for slot in list(unconfirmed):
                 if assignments[slot] in rearm:
@@ -388,7 +394,7 @@ class ScanSession:
                           unconfirmed_slots=snapshot.unconfirmed_slots - removed)
             return True
 
-    def observe_mission(self, filters, ids, catalog, colors):
+    def observe_mission(self, filters, ids, catalog, colors, mission):
         """Add live shortcuts without changing the last scan or moving any binding."""
         with self._lock:
             if self._active is not None:
@@ -405,12 +411,23 @@ class ScanSession:
             if not pending:
                 return False
             pending.sort(key=_mission_priority)
-            _fill_empty(assignments, filters, pending, colors, snapshot.unknown_slots)
+            unknown = set(snapshot.unknown_slots)
+            # Only resolve an unknown with one of its own arrow-confirmed candidates.
+            for slot in sorted(snapshot.unknown_slots.intersection(filters)):
+                options = (self._last_report or {}).get('ambiguous', {}).get(str(slot), [])
+                matches = [key for key in pending if key in ids and key in options
+                           and filters[slot] in ('any', colors.get(key))]
+                if len(matches) == 1:
+                    assignments[slot] = matches[0]
+                    pending.remove(matches[0])
+                    unknown.remove(slot)
+            pending = [key for key in pending if key in mission or key in REARMS]
+            _fill_empty(assignments, filters, pending, colors, unknown)
             if assignments == snapshot.assignments:
                 return False
             self._filters.update({slot: color for slot, color in filters.items()
                                   if assignments.get(slot) != snapshot.assignments.get(slot)})
-            self._publish(assignments=MappingProxyType(assignments))
+            self._publish(assignments=MappingProxyType(assignments), unknown_slots=frozenset(unknown))
             return True
 
     def _finish_failure(self, error: str):

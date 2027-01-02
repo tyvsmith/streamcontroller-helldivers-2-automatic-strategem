@@ -213,19 +213,21 @@ def scan_live(backend, recognize, save_attempt=None, prepare=lambda image: image
         _check_cancel(cancel_event)
         _check_deadline(deadline)
         try:
+            started = time.monotonic()
             current = _capture_attempt(
                 name, recognize, screenshot, save_attempt, prepare,
                 cancel_event, deadline)
         except (ScanError, OSError, ValueError) as error:
             last_error = error
             attempts.append({'backend': name, 'status': 'error',
-                             'reason': str(error)})
+                             'reason': str(error), 'elapsed_ms': round((time.monotonic()-started)*1000)})
             _check_cancel(cancel_event)
             _check_deadline(deadline)
             if backend != 'auto':
                 break
             continue
 
+        current[3]['elapsed_ms'] = round((time.monotonic()-started)*1000)
         attempts.append(current[3])
         if best is None:
             best = current

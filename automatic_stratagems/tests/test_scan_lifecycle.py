@@ -78,7 +78,7 @@ class Host:
             PATH='/plugin', upstream_path='/upstream', stratagems={'A': ['UP'], 'B': ['DOWN']},
             input_lock=InputLock(events), get_settings=lambda: {})
         self.operation_lock = self.plugin.input_lock
-        self.resources = types.SimpleNamespace(generation='first', root='/upstream', colors={'A': 'red'},
+        self.resources = types.SimpleNamespace(generation='first', root='/upstream', colors={'A': 'red'}, mission=frozenset(),
                                                stratagems=self.plugin.stratagems)
         self.host = types.SimpleNamespace(config=types.SimpleNamespace(
             owner_id='net_ty_helldivers_2_companion', cache_root='/test/cache'))
@@ -170,9 +170,9 @@ class ScanLifecycleTestCase(unittest.TestCase):
             self.action, continue_scan=not regenerate,
             on_complete=self.lifecycle._complete_scan_operation)
         operation.bind_plan(self.ops.ScanPlan(
-            context=self.context, session=session, token=token, resources=self.host.resources, backend='gamescope',
+            context=self.context, session=session, token=token, resources=self.host.resources, backend=self.settings['capture_backend'],
             workers=2, source_snapshot=self.mod.source_identity(self.settings),
-            image_source=None, source_action='address', cached_path=cached_path,
+            image_source=self.capture.operation_source(self.settings), source_action='address', cached_path=cached_path,
             scan_revision=session.snapshot().revision + revision_offset,
             new_page=new_page, regenerate=regenerate,
             attempt_id=7 if new_page else None))
@@ -215,6 +215,23 @@ class WorkerTests(ScanLifecycleTestCase):
         self.assertFalse(session.is_active(token))
         self.host.registry.persist.assert_called_once_with(self.action, session)
         self.assertEqual(self.events, ['queue', 'release'])
+
+        self.settings['capture_backend'] = 'screenshot'
+        self.settings['screenshot_trigger'] = 'hotkey'
+        self.action.page = object()
+        self.host.plugin.live = types.SimpleNamespace(page=self.action.page, scan_report=Mock())
+        for live_report in (REPORT, None):
+            self.host.plugin.live.scan_report.return_value = live_report
+            session, token, operation = self.scan()
+            with patch.object(self.mod, 'run_scan', return_value=REPORT) as run:
+                self.lifecycle._run_scan_worker(self.action, operation)
+            self.assertEqual(run.called, live_report is None)
+            callback, args = self.queued.pop()
+            if live_report:
+                callback(*args)
+                self.assertEqual(session.snapshot().status, 'ready')
+            else:
+                session.cancel()
 
     def test_setup_and_scan_failures_are_queued_as_messages(self):
         from automatic_stratagems.scan_runner import ScanSetupError

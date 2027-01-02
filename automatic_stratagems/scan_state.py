@@ -77,6 +77,10 @@ class ScanStateStore:
         if report is not None:
             require(isinstance(report, dict) and report.get('status') in ('matched', 'partial'))
             require(isinstance(report.get('rows'), list))
+            ambiguous = report.get('ambiguous', {})
+            require(isinstance(ambiguous, dict))
+            for options in ambiguous.values():
+                require(isinstance(options, list) and all(isinstance(k, str) for k in options))
             for row in report['rows']:
                 require(isinstance(row, dict) and (row.get('id') is None or isinstance(row.get('id'), str)))
         require(isinstance(data.get('slots'), dict))
