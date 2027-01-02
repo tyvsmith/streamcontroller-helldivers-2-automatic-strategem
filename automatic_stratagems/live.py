@@ -29,8 +29,8 @@ def resolved_variants(tiles, view):
         family = (default, alternate)
         resolved = {t.get('id') for t in tiles if t.get('variant_default') == default
                     and t.get('id') in family and t['id'] in view.stratagems
-                    and (t['state'] != 'arrows'
-                         or tuple(t.get('directions', ())) == view.stratagems[t['id']])}
+                    and (t['id'] == alternate if t['state'] != 'arrows'
+                         else tuple(t.get('directions', ())) == view.stratagems[t['id']])}
         if len(resolved) == 1:
             key = resolved.pop()
             replacements[alternate if key == default else default] = key

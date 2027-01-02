@@ -97,6 +97,10 @@ class ExecutionTests(ActionTestHarness, unittest.TestCase):
             live.update_hud(live.process, dict(frame, layout='none', tiles=[],
                                                timers={default: dict(state='cooldown', percent=54)}))
             button.assignment_icon.assert_called_with(alternate, False, 54, 2, None)
+            # A restarted watcher can only guess the default until it sees arrows.
+            bare = dict(id=default, variant_default=default, state='identified')
+            live.update_hud(live.process, dict(frame, tiles=[bare]))
+            self.assertEqual(session.snapshot().assignments, {1: alternate})
             tile.update(id=default, directions=['UP'])
             live.update_hud(live.process, frame)
             self.assertEqual(session.snapshot().assignments, {1: default})

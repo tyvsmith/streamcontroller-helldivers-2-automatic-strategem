@@ -150,7 +150,7 @@ class AutomaticIntegration(ResourceIntegration):
         self.setup_row = None
         self.setup_button = None
         self.preparing = False
-        self.daily_timer = None
+        self.periodic_timer = None
         self.setup_failure = None
 
     def install(self):
@@ -267,14 +267,14 @@ class AutomaticIntegration(ResourceIntegration):
         self.prepare_runtime()
         integration_ref = ref(self)
 
-        def daily():
+        def periodic():
             integration = integration_ref()
             if integration is None or integration.closed:
                 return False
             integration.prepare_runtime()
             return True
 
-        self.daily_timer = GLib.timeout_add_seconds(86400, daily)
+        self.periodic_timer = GLib.timeout_add_seconds(3 * 3600, periodic)
 
     def prepare_runtime(self, button=None):
         if self.closed or self.preparing:
@@ -329,9 +329,9 @@ class AutomaticIntegration(ResourceIntegration):
 
     def shutdown(self, *, uninstall=False):
         self.closed = True
-        if self.daily_timer is not None:
-            GLib.source_remove(self.daily_timer)
-            self.daily_timer = None
+        if self.periodic_timer is not None:
+            GLib.source_remove(self.periodic_timer)
+            self.periodic_timer = None
         live = getattr(self.plugin, 'live', None)
         if live is not None:
             live.stop()

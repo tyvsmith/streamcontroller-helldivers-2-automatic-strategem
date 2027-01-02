@@ -486,7 +486,7 @@ class OptionalIntegrationTests(unittest.TestCase):
         namespace = self.feature_namespace(integration)
         glib = namespace['GLib']
         seconds, daily = glib.timeout_add_seconds.call_args.args
-        self.assertEqual(seconds, 86400)
+        self.assertLess(seconds, 24 * 3600)
         runtime = namespace['runtime_preparation']
         with patch.dict(namespace, Thread=self.inline_thread()), patch.object(
                 runtime, 'prepare_scanner_runtime', return_value={'state': 'installed'}) as prepare:

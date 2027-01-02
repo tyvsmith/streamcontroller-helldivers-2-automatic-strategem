@@ -8,7 +8,7 @@ Standalone StreamController plugin for Linux. The companion captures a Gamescope
 2. Quit StreamController. Back up the existing companion outside the plugins directory. Copy `dist/net_ty_helldivers_2_companion` into StreamController’s data/plugins folder.
 3. Restart StreamController. Open **HELLDIVERS 2 Companion** settings and check **Scanner setup**.
 
-The companion checks for game and community catalog updates in the background at startup and every 24 hours. **Scanner setup** lists missing icons or codes and shows source warnings. **Refresh catalog** forces a community check. Scans use the local catalog.
+The companion checks for game and community catalog updates in the background at startup and every three hours. The CLI checks the feed once a day, after game updates or on retry. **Scanner setup** lists missing icons or codes and shows source warnings. **Refresh catalog** forces a community check. Scans use the local catalog.
 
 The Flatpak uses `flatpak-spawn --host` to run the packaged CLI for Steam access. Image matching runs inside the sandbox against the private catalog. StreamController supplies Pillow and evdev. Keyboard input requires writable /dev/uinput.
 
